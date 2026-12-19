@@ -16,7 +16,7 @@ struct InstallReviewView: View {
                     Text(item.sha256).font(.caption.monospaced()).textSelection(.enabled)
                 }
                 Section {
-                    Text("Saving this ZIP will not run its JavaScript. Publisher trust and external runtime compatibility have not been verified.")
+                    Text("Saving this ZIP will not run its JavaScript. To run it, review a separately signed AniChill authorization and confirm its permissions.")
                     if packages.modules.contains(where: { $0.id == item.id }) {
                         Text("This replaces the saved package for the same module ID.").foregroundStyle(.orange)
                     }

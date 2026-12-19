@@ -1,4 +1,4 @@
-# AniChill 0.4.0 — network source preview
+# AniChill 0.5.0 — signed module authorization
 
 An original native media player for iPhone and iPad. Target: iOS 17+, anime,
 movies and TV series, cinematic glass interface, user-supplied module repositories,
@@ -74,3 +74,9 @@ Repository format reference: https://synthetiq.uk/modules/
   reviewed original fixture runs; POST, alternate hosts, redirects, playback headers,
   HLS offline downloads, MPV, and AniList synchronization remain outstanding.
 - Requires signing and physical device playback testing.
+
+## 0.5.0 signed installed module runtime
+- Add the AniChill project's own GitHub URL as a repository, download the original network demo, and save it inactive. Open Review authorization, load the bundled test authorization, verify, inspect exact URLs and confirm consent. Search, details, episodes and direct MP4 playback use the installed ZIP.
+- Third-party reviewed packages can use the same workflow with an independently trusted P-256 public key (base64 uncompressed X9.63) and AniChill v1 grant JSON. The envelope contains base64 payload bytes and base64 raw 64-byte ECDSA signature (r||s); the signature covers the exact decoded UTF-8 JSON bytes. See the sample grant and core decoder. Payload binds version 1, moduleId, moduleVersion, sha256, metadataURLs and mediaURLs.
+- The bundled test publisher key is only for the fixture; the private key was not retained. No vendor signature verification is claimed. No automatic activation. Only exact raw.githubusercontent.com HTTPS file URLs, GET metadata, direct MP4, no custom headers/redirects for metadata. Consent is session-only. Native playback redirects are not yet independently verified. This is not a production sandbox or general Synthetiq runtime.
+- CI checks wrong signer, modified payload, changed digest, URL denial, and installed package execution against the original public catalogue.

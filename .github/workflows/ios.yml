@@ -20,6 +20,8 @@ jobs:
         run: ANICHILL_ASYNC_FIXTURE="$PWD/App/Resources/anichill-async-preview.zip" swift test --filter ModulePackageTests/testAsyncWebKitPreviewWhenRequested
       - name: Test live network module
         run: ANICHILL_NETWORK_FIXTURE="$PWD/App/Resources/anichill-network-demo.zip" swift test --filter NetworkDemoTests/testLiveNetworkModuleWhenRequested
+      - name: Test signed installed module runtime
+        run: ANICHILL_SIGNED_FIXTURE="$PWD/App/Resources" swift test --filter ModuleAuthorizationTests/testSignedInstalledSourceWhenRequested
       - name: Verify original remote media
         run: |
           curl --fail --max-time 30 https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-demo.mp4 -o "$RUNNER_TEMP/demo.mp4"
@@ -34,8 +36,8 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R DerivedData/Build/Products/Release-iphoneos/AniChill.app Payload/
-          /usr/bin/zip -qry AniChill-0.4.0-unsigned.ipa Payload
+          /usr/bin/zip -qry AniChill-0.5.0-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
           name: AniChill-unsigned
-          path: AniChill-0.4.0-unsigned.ipa
+          path: AniChill-0.5.0-unsigned.ipa

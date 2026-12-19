@@ -18,8 +18,12 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Se
 
 @MainActor
 public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply {
+    private let grant: VerifiedModuleGrant?
     private var calls = 0
     private var inFlight = false
+
+    public override init() { grant = nil; super.init() }
+    public init(grant: VerifiedModuleGrant) { self.grant = grant; super.init() }
 
     public static func permits(url: String, method: String) -> Bool {
         url == NetworkDemo.catalog && method == "GET"
@@ -34,7 +38,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
     public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, let request = message.body as? [String: Any],
               let url = request["url"] as? String, let method = request["method"] as? String,
-              Self.permits(url: url, method: method), let headers = request["headers"] as? [String: String],
+              (grant?.permits(url: url, method: method) ?? Self.permits(url: url, method: method)), let headers = request["headers"] as? [String: String],
               headers.allSatisfy({ $0.key.lowercased() == "accept" && $0.value == "application/json" }),
               request["hasBody"] as? Bool == false, !inFlight, calls < 24 else {
             replyHandler(nil, "Module request denied by network permissions or quota.")
@@ -45,13 +49,17 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         let limit = max(1, min(hint, NetworkDemo.maxBytes))
         Task { @MainActor in
             defer { inFlight = false }
-            do { replyHandler(try await Self.fetchCatalog(limit: limit), nil) }
+            do { replyHandler(try await Self.fetchApproved(url: url, limit: limit), nil) }
             catch { replyHandler(["status": 0, "ok": false, "error": "Source transport failed"], nil) }
         }
     }
 
     public static func fetchCatalog(limit: Int = NetworkDemo.maxBytes) async throws -> [String: Any] {
-        guard let endpoint = URL(string: NetworkDemo.catalog) else { throw ModuleRuntimeError.invalidResult }
+        try await fetchApproved(url: NetworkDemo.catalog, limit: limit)
+    }
+
+    private static func fetchApproved(url: String, limit: Int) async throws -> [String: Any] {
+        guard let endpoint = URL(string: url) else { throw ModuleRuntimeError.invalidResult }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil

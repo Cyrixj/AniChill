@@ -1,0 +1,83 @@
+import Foundation
+
+/// AniChill v1 authorization format, independent of external repository signatures.
+/// A reviewed publisher signs exact payload bytes; the key must be obtained separately.
+public struct ModuleGrantPayload: Codable, Equatable, Sendable {
+    public let version: Int
+    public let moduleId: String
+    public let moduleVersion: String
+    public let sha256: String
+    public let metadataURLs: [String]
+    public let mediaURLs: [String]
+}
+
+public struct SignedModuleGrant: Codable, Sendable {
+    public let payload: String
+    public let signature: String
+}
+
+public enum ModuleGrantError: LocalizedError {
+    case invalid, mismatch, unsupportedURL
+    public var errorDescription: String? {
+        switch self {
+        case .invalid: return "Invalid authorization or publisher signature."
+        case .mismatch: return "Authorization does not match this exact package and version."
+        case .unsupportedURL: return "This runtime supports exact raw.githubusercontent.com file URLs only."
+        }
+    }
+}
+
+public struct VerifiedModuleGrant: Equatable, Sendable {
+    public let payload: ModuleGrantPayload
+    public let publisherFingerprint: String
+
+    public static func verify(_ envelope: Data, trustedKey: Data, manifest: ModuleManifest, digest: String) throws -> Self {
+        guard envelope.count <= 64 * 1024, trustedKey.count == 65,
+              let signed = try? JSONDecoder().decode(SignedModuleGrant.self, from: envelope),
+              let bytes = Data(base64Encoded: signed.payload), bytes.count <= 32 * 1024,
+              let signature = Data(base64Encoded: signed.signature), signature.count == 64 else { throw ModuleGrantError.invalid }
+        do {
+            try PackageIntegrity.verifyP256(signedBytes: bytes, rawSignature: signature, pinnedX963Key: trustedKey)
+        } catch { throw ModuleGrantError.invalid }
+        let payload = try JSONDecoder().decode(ModuleGrantPayload.self, from: bytes)
+        guard payload.version == 1, payload.moduleId == manifest.id,
+              payload.moduleVersion == manifest.moduleVersion, payload.sha256 == digest,
+              digest.count == 64, digest.allSatisfy({ "0123456789abcdef".contains($0) }) else { throw ModuleGrantError.mismatch }
+        guard payload.metadataURLs.count <= 16, payload.mediaURLs.count <= 32,
+              Set(payload.metadataURLs).count == payload.metadataURLs.count,
+              Set(payload.mediaURLs).count == payload.mediaURLs.count,
+              payload.metadataURLs.allSatisfy(Self.supportsURL),
+              payload.mediaURLs.allSatisfy({ Self.supportsURL($0) && URL(string: $0)?.pathExtension.lowercased() == "mp4" }) else { throw ModuleGrantError.unsupportedURL }
+        return Self(payload: payload, publisherFingerprint: PackageIntegrity.sha256(trustedKey))
+    }
+
+    /// Deliberately narrow public file host in this milestone. No arbitrary DNS,
+    /// credentials, query strings, fragments, encoded path escapes or ports.
+    public static func supportsURL(_ value: String) -> Bool {
+        guard value.utf8.count <= 2048, let url = URLComponents(string: value),
+              url.scheme == "https", url.host == "raw.githubusercontent.com",
+              url.port == nil, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil, url.percentEncodedPath == url.path,
+              url.path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().count >= 4,
+              url.path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().allSatisfy({
+                !$0.isEmpty && $0 != "." && $0 != ".." && $0.utf8.allSatisfy {
+                    (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0)
+                }
+              }), url.url?.absoluteString == value else { return false }
+        return true
+    }
+
+    public func permits(url: String, method: String) -> Bool {
+        method == "GET" && payload.metadataURLs.contains(url)
+    }
+
+    public func approvedStream(_ stream: ModuleStream) -> URL? {
+        guard payload.mediaURLs.contains(stream.url), stream.headers?.isEmpty != false,
+              stream.isLive != true, stream.streamType == nil || stream.streamType == "mp4" else { return nil }
+        return stream.validatedURL
+    }
+
+    public func matches(_ package: InspectedModulePackage) -> Bool {
+        payload.moduleId == package.manifest.id && payload.moduleVersion == package.manifest.moduleVersion && payload.sha256 == package.digest
+    }
+}

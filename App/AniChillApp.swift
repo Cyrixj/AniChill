@@ -237,7 +237,7 @@ struct SourcesView: View {
                                 } label: {
                                     HStack { if state.importing { ProgressView() }; Text("Import catalogue") }.frame(maxWidth: .infinity)
                                 }.buttonStyle(.borderedProminent).disabled(state.importing || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                Text("Inspect and save compatible video modules. External modules are not activated in this build.").font(.footnote).foregroundStyle(.secondary)
+                                Text("Inspect and save video modules. Open a saved module to review a signed runtime authorization.").font(.footnote).foregroundStyle(.secondary)
                                 Button { showingZIP = true } label: { Label("Import module ZIP", systemImage: "doc.zipper") }.buttonStyle(.bordered).disabled(packages.busy)
                             }
                         }
@@ -250,6 +250,7 @@ struct SourcesView: View {
                                         VStack(alignment: .leading) {
                                             Text(item.manifest.name).font(.headline)
                                             Text(item.manifest.moduleVersion + " · Saved, inactive").font(.caption).foregroundStyle(.secondary)
+                                            NavigationLink("Review authorization") { ModuleAuthorizationView(item: item) }.font(.caption)
                                         }
                                         Spacer()
                                         Button(role: .destructive) { packages.remove(item) } label: { Image(systemName: "trash") }.accessibilityLabel("Remove module")

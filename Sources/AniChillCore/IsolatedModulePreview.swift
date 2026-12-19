@@ -1,8 +1,7 @@
 import Foundation
 import WebKit
 
-/// Experimental execution for reviewed bundled fixtures only. The optional
-/// broker permits only the original network fixture catalogue.
+/// Experimental execution for reviewed fixtures and explicitly signed grants.
 /// A WebKit content process and nonpersistent data store are used for isolation, but
 /// an external-source security audit and fetch permissions are still needed.
 @MainActor
@@ -19,6 +18,11 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
         self.source = reviewedFixture.script
         self.broker = broker
         super.init()
+    }
+
+    public convenience init(authorizedPackage: InspectedModulePackage, grant: VerifiedModuleGrant) throws {
+        guard grant.matches(authorizedPackage) else { throw ModuleGrantError.mismatch }
+        try self.init(reviewedFixture: authorizedPackage, pinnedDigest: grant.payload.sha256, broker: ModuleFetchBroker(grant: grant))
     }
 
     public func prepare() async throws {

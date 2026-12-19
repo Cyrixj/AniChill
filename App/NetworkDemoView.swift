@@ -3,7 +3,14 @@ import AniChillCore
 
 @MainActor
 struct NetworkDemoView: View {
+    let installed: InstalledModule?
+    let grant: VerifiedModuleGrant?
+    @EnvironmentObject private var packages: InstalledModuleStore
     @EnvironmentObject private var state: AppState
+
+    init(installed: InstalledModule? = nil, grant: VerifiedModuleGrant? = nil) {
+        self.installed = installed; self.grant = grant
+    }
     @State private var runtime: IsolatedModulePreview?
     @State private var query = "motion"
     @State private var cards: [ModuleCard] = []
@@ -15,7 +22,7 @@ struct NetworkDemoView: View {
 
     var body: some View {
         List {
-            Section("Original network source") {
+            Section(installed?.manifest.name ?? "Original network source") {
                 TextField("Search catalogue", text: $query).onSubmit { Task { await search() } }
                 Button("Search") { Task { await search() } }
                     .disabled(busy)
@@ -41,8 +48,8 @@ struct NetworkDemoView: View {
                 }
             }
         }
-        .navigationTitle("Network source")
-        .task { if !searched { await search() } }
+        .navigationTitle(installed?.manifest.name ?? "Network source")
+        .task { if !searched { if installed != nil { query = "" }; await search() } }
     }
 
     private func search() async {
@@ -50,9 +57,15 @@ struct NetworkDemoView: View {
         busy = true; failure = nil; details = nil; episodes = []; cards = []
         defer { busy = false; searched = true }
         do {
-            guard let zip = Bundle.main.url(forResource: "anichill-network-demo", withExtension: "zip") else { throw ModuleRuntimeError.unavailable }
-            let package = try ModulePackageInspector.inspect(Data(contentsOf: zip))
-            let engine = try IsolatedModulePreview(reviewedFixture: package, pinnedDigest: NetworkDemo.packageDigest, broker: ModuleFetchBroker())
+            let engine: IsolatedModulePreview
+            if let installed {
+                guard let grant else { throw ModuleGrantError.invalid }
+                engine = try IsolatedModulePreview(authorizedPackage: packages.load(installed), grant: grant)
+            } else {
+                guard let zip = Bundle.main.url(forResource: "anichill-network-demo", withExtension: "zip") else { throw ModuleRuntimeError.unavailable }
+                let package = try ModulePackageInspector.inspect(Data(contentsOf: zip))
+                engine = try IsolatedModulePreview(reviewedFixture: package, pinnedDigest: NetworkDemo.packageDigest, broker: ModuleFetchBroker())
+            }
             try await engine.prepare()
             cards = try await engine.search(query)
             runtime = engine
@@ -76,7 +89,7 @@ struct NetworkDemoView: View {
         defer { busy = false }
         do {
             let stream = try await runtime.stream(episode.href, language: "sub")
-            guard let url = ModuleFetchBroker.approvedStream(stream) else { throw ModuleRuntimeError.invalidResult }
+            guard let url = (grant == nil ? ModuleFetchBroker.approvedStream(stream) : grant?.approvedStream(stream)) else { throw ModuleRuntimeError.invalidResult }
             state.addMedia(url.absoluteString, title: episode.title)
         } catch { failure = error.localizedDescription }
     }

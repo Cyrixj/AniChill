@@ -93,6 +93,17 @@ final class InstalledModuleStore: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
+    func load(_ item: InstalledModule) throws -> InspectedModulePackage {
+        guard modules.contains(where: { $0 == item }),
+              item.sha256.count == 64, item.sha256.allSatisfy({ "0123456789abcdef".contains($0) }) else { throw ModuleGrantError.mismatch }
+        let url = try directory().appendingPathComponent(item.sha256 + ".zip")
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= ModulePackageInspector.maxArchiveBytes else { throw ModulePackageError.tooLarge }
+        let package = try ModulePackageInspector.inspect(Data(contentsOf: url, options: .mappedIfSafe))
+        guard package.digest == item.sha256, package.manifest == item.manifest else { throw ModuleGrantError.mismatch }
+        return package
+    }
+
     func remove(_ item: InstalledModule) {
         do {
             try persist(modules.filter { $0.id != item.id })

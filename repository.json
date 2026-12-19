@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "repositoryId": "anichill-original",
+  "name": "AniChill Original Sources",
+  "enabled": true,
+  "modules": [
+    {
+      "moduleId": "anichill-network-demo",
+      "name": "AniChill Network Demo",
+      "contentType": "video",
+      "version": "1.0.0",
+      "sha256": "9a80f49c50306fbaa5b7130911b6c63464f88a2a64b004651e4cacbce4660f87",
+      "packageUrl": "https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-network-demo.zip",
+      "presentation": {
+        "category": "Video",
+        "language": "English",
+        "recommended": true
+      }
+    }
+  ]
+}
