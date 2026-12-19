@@ -32,6 +32,22 @@
       "compatibility": {
         "contractVersion": 4
       }
+    },
+    {
+      "moduleId": "anichill-hls-demo",
+      "name": "AniChill HLS Demo",
+      "contentType": "video",
+      "version": "1.0.0",
+      "sha256": "78d1c9f6b6b3f1bfcb921fd611a9d930df43c8bce9ec2f34db9267d7472f5194",
+      "packageUrl": "https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-hls-demo.zip",
+      "presentation": {
+        "category": "Video",
+        "language": "English",
+        "recommended": true
+      },
+      "compatibility": {
+        "contractVersion": 4
+      }
     }
   ]
 }

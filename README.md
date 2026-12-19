@@ -1,4 +1,4 @@
-# AniChill 0.7.0 — discovery and module management
+# AniChill 0.8.0 — reviewed sources and module HLS
 
 An original native media player for iPhone and iPad. Target: iOS 17+, anime,
 movies and TV series, cinematic glass interface, user-supplied module repositories,
@@ -111,3 +111,12 @@ Repository format reference: https://synthetiq.uk/modules/
   video resolutions. Install it and load the matching test authorization to try it.
 - No general vendor signature verification, arbitrary API hosts, module HLS, automatic
   playback failover or AniList sync yet. User confirmed 0.6.0 works on iPhone.
+
+
+## 0.8.0 reviewed sources and module HLS
+
+- Local review requires viewing the entry script and explicit session-only permission for exact URLs; publisher verification is not implied. Signed grants retain their original policy.
+- Reviewed metadata requests allow explicit public HTTPS GET/HEAD with bounded responses, no redirects, cookies or credentials. Public DNS resolution is checked but not pinned; this is not a hardened sandbox.
+- Module playback accepts approved raw GitHub MP4 and preflights a bounded immutable GitHub HLS VOD playlist graph (including subtitles). No DRM, live playlists, arbitrary media hosts or headers. AVPlayer performs its own media requests after preflight.
+- Import or refresh the AniChill Original Sources repository and install AniChill HLS Demo. Open the installed source, review its code, load original test permissions, approve for the session, then open the source and select Motion preview.
+- External vendor modules may use incompatible runtime APIs, response formats or dynamic URL scopes; compatibility beyond the original fixtures is not claimed.

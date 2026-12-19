@@ -14,6 +14,10 @@ struct ModuleAuthorizationView: View {
 
     var body: some View {
         List {
+            Section("Local review") {
+                NavigationLink("Review module code and permissions") { LocalModuleReviewView(item: item) }
+                Text("Run a compatible module without a publisher signature only after explicitly reviewing its code and approving exact URLs for this session.").font(.caption).foregroundStyle(.secondary)
+            }
             Section("Publisher authorization") {
                 Text("Use an independently trusted publisher key and an AniChill v1 signed authorization for this exact package. A repository hash alone does not establish publisher trust.")
                 TextField("Base64 P-256 public key", text: $key, axis: .vertical)

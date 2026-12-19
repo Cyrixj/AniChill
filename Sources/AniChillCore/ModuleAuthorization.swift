@@ -22,7 +22,7 @@ public enum ModuleGrantError: LocalizedError {
         switch self {
         case .invalid: return "Invalid authorization or publisher signature."
         case .mismatch: return "Authorization does not match this exact package and version."
-        case .unsupportedURL: return "This runtime supports exact raw.githubusercontent.com file URLs only."
+        case .unsupportedURL: return "Unsupported request or media URL. Use exact approved HTTPS metadata URLs and supported public media files."
         }
     }
 }
@@ -30,6 +30,7 @@ public enum ModuleGrantError: LocalizedError {
 public struct VerifiedModuleGrant: Equatable, Sendable {
     public let payload: ModuleGrantPayload
     public let publisherFingerprint: String
+    public let publisherVerified: Bool
 
     public static func verify(_ envelope: Data, trustedKey: Data, manifest: ModuleManifest, digest: String) throws -> Self {
         guard envelope.count <= 64 * 1024, trustedKey.count == 65,
@@ -48,7 +49,22 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
               Set(payload.mediaURLs).count == payload.mediaURLs.count,
               payload.metadataURLs.allSatisfy(Self.supportsURL),
               payload.mediaURLs.allSatisfy({ Self.supportsURL($0) && URL(string: $0)?.pathExtension.lowercased() == "mp4" }) else { throw ModuleGrantError.unsupportedURL }
-        return Self(payload: payload, publisherFingerprint: PackageIntegrity.sha256(trustedKey))
+        return Self(payload: payload, publisherFingerprint: PackageIntegrity.sha256(trustedKey), publisherVerified: true)
+    }
+
+    /// Explicit local review is a separate trust path, not vendor signature verification.
+    /// The package is still bound to its exact digest, version, and permitted URLs.
+    public static func locallyReviewed(package: InspectedModulePackage, metadataURLs: [String], mediaURLs: [String]) throws -> Self {
+        guard metadataURLs.count <= 32, mediaURLs.count <= 64,
+              Set(metadataURLs).count == metadataURLs.count, Set(mediaURLs).count == mediaURLs.count,
+              metadataURLs.allSatisfy(ReviewedNetworkScope.supportsMetadata),
+              mediaURLs.allSatisfy({ value in
+                  (Self.supportsURL(value) && URL(string: value)?.pathExtension.lowercased() == "mp4") ||
+                  ReviewedNetworkScope.immutableHLSResource(value)
+              }) else { throw ModuleGrantError.unsupportedURL }
+        let payload = ModuleGrantPayload(version: 1, moduleId: package.manifest.id, moduleVersion: package.manifest.moduleVersion,
+            sha256: package.digest, metadataURLs: metadataURLs, mediaURLs: mediaURLs)
+        return Self(payload: payload, publisherFingerprint: "Locally reviewed — publisher not verified", publisherVerified: false)
     }
 
     /// Deliberately narrow public file host in this milestone. No arbitrary DNS,
@@ -68,13 +84,16 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
     }
 
     public func permits(url: String, method: String) -> Bool {
-        method == "GET" && payload.metadataURLs.contains(url)
+        (method == "GET" || (!publisherVerified && method == "HEAD")) && payload.metadataURLs.contains(url)
     }
 
     public func approvedStream(_ stream: ModuleStream) -> URL? {
         guard payload.mediaURLs.contains(stream.url), stream.headers?.isEmpty != false,
-              stream.isLive != true, stream.streamType == nil || stream.streamType == "mp4" else { return nil }
-        return stream.validatedURL
+              stream.isLive != true, let url = stream.validatedURL else { return nil }
+        if url.pathExtension.lowercased() == "mp4", stream.streamType == nil || stream.streamType == "mp4" { return url }
+        if !publisherVerified, ReviewedNetworkScope.immutableHLSResource(stream.url), url.pathExtension == "m3u8",
+           stream.streamType == nil || stream.streamType == "hls" { return url }
+        return nil
     }
 
     public func matches(_ package: InspectedModulePackage) -> Bool {

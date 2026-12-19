@@ -7,6 +7,7 @@ public enum NetworkDemo {
     public static let catalog = "https://raw.githubusercontent.com/Cyrixj/AniChill/main/Fixtures/network-catalog.json"
     public static let video = "https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-demo.mp4"
     public static let maxBytes = 32 * 1024
+    public static let reviewedMaxBytes = 512 * 1024
     public static let discoveryDigest = "9f99368c9e502193b195ba25d0824de111019286c7bc82022607382f6d9da4a9"
     public static let packageDigest = "9a80f49c50306fbaa5b7130911b6c63464f88a2a64b004651e4cacbce4660f87"
 }
@@ -49,10 +50,16 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         }
         calls += 1; inFlight = true
         let hint = (request["maxBytesHint"] as? Int) ?? NetworkDemo.maxBytes
-        let limit = max(1, min(hint, NetworkDemo.maxBytes))
+        let ceiling = grant?.publisherVerified == false ? NetworkDemo.reviewedMaxBytes : NetworkDemo.maxBytes
+        let limit = max(1, min(hint, ceiling))
         Task { @MainActor in
             defer { inFlight = false }
-            do { replyHandler(try await Self.fetchApproved(url: url, limit: limit, accept: headers.values.first ?? "application/json"), nil) }
+            do {
+                if grant?.publisherVerified == false {
+                    guard let host = URL(string: url)?.host, await PublicDNS.check(host) else { throw ModuleRuntimeError.rejected("Non-public DNS destination") }
+                }
+                replyHandler(try await Self.fetchApproved(url: url, limit: limit, accept: headers.values.first ?? "application/json", method: method), nil)
+            }
             catch { replyHandler(["status": 0, "ok": false, "error": "Source transport failed"], nil) }
         }
     }
@@ -61,7 +68,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         try await fetchApproved(url: NetworkDemo.catalog, limit: limit)
     }
 
-    private static func fetchApproved(url: String, limit: Int, accept: String = "application/json") async throws -> [String: Any] {
+    private static func fetchApproved(url: String, limit: Int, accept: String = "application/json", method: String = "GET") async throws -> [String: Any] {
         guard let endpoint = URL(string: url) else { throw ModuleRuntimeError.invalidResult }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -73,10 +80,11 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: endpoint)
+        request.httpMethod = method
         request.setValue(accept, forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.url == endpoint else { throw ModuleRuntimeError.invalidResult }
-        let maximum = max(1, min(limit, NetworkDemo.maxBytes))
+        let maximum = max(1, min(limit, NetworkDemo.reviewedMaxBytes))
         var data = Data()
         var dropped = false
         for try await byte in bytes {

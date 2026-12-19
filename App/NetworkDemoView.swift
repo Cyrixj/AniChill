@@ -17,6 +17,7 @@ struct NetworkDemoView: View {
     @State private var sections: [ModuleSection] = []
     @State private var variants: [ModuleStreamChoice] = []
     @State private var variantTitle = ""
+    @State private var variantStream: ModuleStream?
     @State private var details: ModuleDetails?
     @State private var episodes: [ModuleEpisode] = []
     @State private var busy = false
@@ -49,8 +50,8 @@ struct NetworkDemoView: View {
                 Section("Select quality") {
                     ForEach(variants) { variant in
                         Button(variant.label) {
-                            state.addMedia(variant.url, title: variantTitle)
-                        }
+                            Task { await openVariant(variant) }
+                        }.disabled(busy)
                     }
                 }
             }
@@ -113,6 +114,25 @@ struct NetworkDemoView: View {
         } catch { failure = error.localizedDescription }
     }
 
+    private func open(_ stream: ModuleStream, title: String) async throws {
+        guard let url = (grant == nil ? ModuleFetchBroker.approvedStream(stream) : grant?.approvedStream(stream)) else {
+            throw ModuleRuntimeError.rejected("Media URL not approved.")
+        }
+        if url.pathExtension == "m3u8" {
+            guard let grant else { throw ModuleGrantError.invalid }
+            try await ModuleHLSPreflight.verify(url, grant: grant)
+        }
+        state.addMedia(url, title: title)
+    }
+
+    private func openVariant(_ choice: ModuleStreamChoice) async {
+        guard !busy, let selected = variantStream?.selecting(choice) else { return }
+        busy = true; failure = nil
+        defer { busy = false }
+        do { try await open(selected, title: variantTitle) }
+        catch { failure = error.localizedDescription }
+    }
+
     private func play(_ episode: ModuleEpisode, language: String) async {
         guard !busy, let runtime else { return }
         busy = true; failure = nil; variants = []
@@ -124,8 +144,9 @@ struct NetworkDemoView: View {
                 return (grant == nil ? ModuleFetchBroker.approvedStream(selected) : grant?.approvedStream(selected)) != nil
             }
             guard !allowed.isEmpty else { throw ModuleRuntimeError.rejected("No authorized media variant was returned.") }
-            if allowed.count == 1 { state.addMedia(allowed[0].url, title: episode.title) }
-            else { variants = allowed; variantTitle = episode.title }
+            if allowed.count == 1, let selected = stream.selecting(allowed[0]) {
+                try await open(selected, title: episode.title)
+            } else { variants = allowed; variantTitle = episode.title; variantStream = stream }
         } catch { failure = error.localizedDescription }
     }
 }
