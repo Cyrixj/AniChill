@@ -1,0 +1,8 @@
+[
+  {
+    "id": "motion",
+    "title": "AniChill Network Motion",
+    "description": "An original animation delivered from AniChill’s own public repository.",
+    "episodes": [{"id":"motion-1","title":"Motion preview","number":1,"url":"https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-demo.mp4"}]
+  }
+]

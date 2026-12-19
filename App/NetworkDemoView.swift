@@ -1,0 +1,83 @@
+import SwiftUI
+import AniChillCore
+
+@MainActor
+struct NetworkDemoView: View {
+    @EnvironmentObject private var state: AppState
+    @State private var runtime: IsolatedModulePreview?
+    @State private var query = "motion"
+    @State private var cards: [ModuleCard] = []
+    @State private var details: ModuleDetails?
+    @State private var episodes: [ModuleEpisode] = []
+    @State private var busy = false
+    @State private var searched = false
+    @State private var failure: String?
+
+    var body: some View {
+        List {
+            Section("Original network source") {
+                TextField("Search catalogue", text: $query).onSubmit { Task { await search() } }
+                Button("Search") { Task { await search() } }
+                    .disabled(busy)
+                if busy { ProgressView() }
+                if let failure { Text(failure).foregroundStyle(.red) }
+            }
+            Section("Results") {
+                ForEach(cards) { card in
+                    Button(card.title) { Task { await select(card) } }.disabled(busy)
+                }
+                if searched && cards.isEmpty { Text("No results").foregroundStyle(.secondary) }
+            }
+            if let details {
+                Section(details.title) { Text(details.description) }
+                Section("Episodes") {
+                    ForEach(episodes) { episode in
+                        Button {
+                            Task { await play(episode) }
+                        } label: {
+                            Label(episode.title, systemImage: "play.circle")
+                        }.disabled(busy)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Network source")
+        .task { if !searched { await search() } }
+    }
+
+    private func search() async {
+        guard !busy else { return }
+        busy = true; failure = nil; details = nil; episodes = []; cards = []
+        defer { busy = false; searched = true }
+        do {
+            guard let zip = Bundle.main.url(forResource: "anichill-network-demo", withExtension: "zip") else { throw ModuleRuntimeError.unavailable }
+            let package = try ModulePackageInspector.inspect(Data(contentsOf: zip))
+            let engine = try IsolatedModulePreview(reviewedFixture: package, pinnedDigest: NetworkDemo.packageDigest, broker: ModuleFetchBroker())
+            try await engine.prepare()
+            cards = try await engine.search(query)
+            runtime = engine
+        } catch { runtime = nil; failure = error.localizedDescription }
+    }
+
+    private func select(_ card: ModuleCard) async {
+        guard !busy, let runtime else { return }
+        busy = true; failure = nil; details = nil; episodes = []
+        defer { busy = false }
+        do {
+            let resolved = try await runtime.details(card.href)
+            episodes = try await runtime.episodes(card.href)
+            details = resolved
+        } catch { failure = error.localizedDescription }
+    }
+
+    private func play(_ episode: ModuleEpisode) async {
+        guard !busy, let runtime else { return }
+        busy = true; failure = nil
+        defer { busy = false }
+        do {
+            let stream = try await runtime.stream(episode.href, language: "sub")
+            guard let url = ModuleFetchBroker.approvedStream(stream) else { throw ModuleRuntimeError.invalidResult }
+            state.addMedia(url.absoluteString, title: episode.title)
+        } catch { failure = error.localizedDescription }
+    }
+}

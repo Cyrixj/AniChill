@@ -230,6 +230,7 @@ struct SourcesView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("Add a repository").font(.headline)
                                 NavigationLink("Test async module runtime") { AsyncPreviewView() }
+                                NavigationLink("Browse network test source") { NetworkDemoView() }
                                 TextField("Repository JSON or GitHub URL", text: $address).textFieldStyle(.roundedBorder).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                                 Button {
                                     Task { await state.importRepository(address) }

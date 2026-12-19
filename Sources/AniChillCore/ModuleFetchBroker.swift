@@ -1,0 +1,99 @@
+import Foundation
+import WebKit
+
+/// Initial network contract for the bundled fixture. Exact HTTPS URL, GET only,
+/// no credentials, redirects or arbitrary request headers.
+public enum NetworkDemo {
+    public static let catalog = "https://raw.githubusercontent.com/Cyrixj/AniChill/main/Fixtures/network-catalog.json"
+    public static let video = "https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-demo.mp4"
+    public static let maxBytes = 32 * 1024
+    public static let packageDigest = "9a80f49c50306fbaa5b7130911b6c63464f88a2a64b004651e4cacbce4660f87"
+}
+
+private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+@MainActor
+public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply {
+    private var calls = 0
+    private var inFlight = false
+
+    public static func permits(url: String, method: String) -> Bool {
+        url == NetworkDemo.catalog && method == "GET"
+    }
+
+    public static func approvedStream(_ stream: ModuleStream) -> URL? {
+        guard stream.url == NetworkDemo.video, stream.headers?.isEmpty != false,
+              stream.isLive != true, stream.streamType == nil || stream.streamType == "mp4" else { return nil }
+        return stream.validatedURL
+    }
+
+    public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, let request = message.body as? [String: Any],
+              let url = request["url"] as? String, let method = request["method"] as? String,
+              Self.permits(url: url, method: method), let headers = request["headers"] as? [String: String],
+              headers.allSatisfy({ $0.key.lowercased() == "accept" && $0.value == "application/json" }),
+              request["hasBody"] as? Bool == false, !inFlight, calls < 24 else {
+            replyHandler(nil, "Module request denied by network permissions or quota.")
+            return
+        }
+        calls += 1; inFlight = true
+        let hint = (request["maxBytesHint"] as? Int) ?? NetworkDemo.maxBytes
+        let limit = max(1, min(hint, NetworkDemo.maxBytes))
+        Task { @MainActor in
+            defer { inFlight = false }
+            do { replyHandler(try await Self.fetchCatalog(limit: limit), nil) }
+            catch { replyHandler(["status": 0, "ok": false, "error": "Source transport failed"], nil) }
+        }
+    }
+
+    public static func fetchCatalog(limit: Int = NetworkDemo.maxBytes) async throws -> [String: Any] {
+        guard let endpoint = URL(string: NetworkDemo.catalog) else { throw ModuleRuntimeError.invalidResult }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 5
+        configuration.timeoutIntervalForResource = 6
+        let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: endpoint)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, http.url == endpoint else { throw ModuleRuntimeError.invalidResult }
+        let maximum = max(1, min(limit, NetworkDemo.maxBytes))
+        var data = Data()
+        var dropped = false
+        for try await byte in bytes {
+            if data.count == maximum { dropped = true; break }
+            data.append(byte)
+        }
+        let text = String(data: data, encoding: .utf8)
+        dropped = dropped || text == nil
+        return ["status": http.statusCode, "ok": (200..<300).contains(http.statusCode),
+                "headers": ["content-type": http.value(forHTTPHeaderField: "Content-Type") ?? ""],
+                "body": dropped ? "" : (text ?? ""), "bodyDropped": dropped,
+                "dropReason": dropped ? "Body limit or encoding" : "",
+                "bodyBytes": data.count, "contentType": http.mimeType ?? "",
+                "finalUrl": endpoint.absoluteString, "finalUrlKnown": true]
+    }
+
+    static let shim = """
+    globalThis.fetchv2 = async (url, headers = {}, method = "GET", body = null, options = {}) => {
+        const r = await window.webkit.messageHandlers.aniFetch.postMessage({
+            url: String(url), headers, method, hasBody: body !== null,
+            maxBytesHint: options.maxBytesHint ?? 32768
+        });
+        r.text = async () => {
+            if (r.bodyDropped || r.status === 0) throw new Error("Body unavailable");
+            return r.body;
+        };
+        r.json = async () => JSON.parse(await r.text());
+        return r;
+    };
+    """
+}

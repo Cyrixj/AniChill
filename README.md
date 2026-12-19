@@ -1,4 +1,4 @@
-# AniChill 0.3.0 — package manager and async preview
+# AniChill 0.4.0 — network source preview
 
 An original native media player for iPhone and iPad. Target: iOS 17+, anime,
 movies and TV series, cinematic glass interface, user-supplied module repositories,
@@ -61,3 +61,16 @@ Repository format reference: https://synthetiq.uk/modules/
 - User explicitly reviews and saves inspected packages inactive. No external module code executes yet; a catalogue hash is not proof of publisher authenticity.
 - Original async ZIP fixture exercises WebKit's promise-aware JavaScript bridge in a nonpersistent content process, using a pinned local digest. Remote loading is blocked and no fetch bridge is exposed. This is a preview, not a verified sandbox for third-party execution.
 - Next: authorized external module runtime and scoped fetchv2, signature canonicalization/trust, source playback, MPV and AniList.
+
+## 0.4.0 network module preview
+- A pinned original ZIP module uses the documented fetchv2 calling convention for
+  GET requests to AniChill's own public JSON catalogue. The native request broker
+  allows only that exact URL, blocks redirects, credentials and arbitrary headers,
+  and limits request count, concurrency, elapsed time and response size.
+- Sources → Browse network test source → search → title details → episode resolves
+  the original remote MP4 for AVPlayer and adds it to the media library.
+- CI exercises the live catalogue through WebKit and compares downloaded video bytes
+  to the bundled original. This is not general third-party source support: only the
+  reviewed original fixture runs; POST, alternate hosts, redirects, playback headers,
+  HLS offline downloads, MPV, and AniList synchronization remain outstanding.
+- Requires signing and physical device playback testing.

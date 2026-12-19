@@ -1,21 +1,23 @@
 import Foundation
 import WebKit
 
-/// Experimental offline execution for a reviewed fixture only. This does not enable
-/// repository modules, does not expose fetchv2, and has no host message handlers.
+/// Experimental execution for reviewed bundled fixtures only. The optional
+/// broker permits only the original network fixture catalogue.
 /// A WebKit content process and nonpersistent data store are used for isolation, but
 /// an external-source security audit and fetch permissions are still needed.
 @MainActor
 public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     private let source: String
+    private let broker: ModuleFetchBroker?
     private var webView: WKWebView?
     private var navigation: CheckedContinuation<Void, Error>?
     private var pending: CheckedContinuation<String, Error>?
     private var deadline: Task<Void, Never>?
 
-    public init(reviewedFixture: InspectedModulePackage, pinnedDigest: String) throws {
+    public init(reviewedFixture: InspectedModulePackage, pinnedDigest: String, broker: ModuleFetchBroker? = nil) throws {
         guard reviewedFixture.digest == pinnedDigest else { throw PackageIntegrityError.digestMismatch }
         self.source = reviewedFixture.script
+        self.broker = broker
         super.init()
     }
 
@@ -33,6 +35,7 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
             }
         }
         config.userContentController.add(ruleList)
+        if let broker { config.userContentController.addScriptMessageHandler(broker, contentWorld: .defaultClient, name: "aniFetch") }
         let view = WKWebView(frame: .zero, configuration: config)
         webView = view
         view.navigationDelegate = self
@@ -64,7 +67,7 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
 
     private func invoke<T: Decodable>(_ handler: String, arguments: [String]) async throws -> T {
         guard let view = webView, pending == nil, navigation == nil else { throw ModuleRuntimeError.unavailable }
-        let script = source + """
+        let script = (broker == nil ? "" : ModuleFetchBroker.shim + "\n") + source + """
 
         ;if (typeof globalThis[handler] !== "function") throw new Error("Missing handler");
         const result = await globalThis[handler](...inputs);
