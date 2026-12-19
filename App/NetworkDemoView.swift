@@ -122,7 +122,7 @@ struct NetworkDemoView: View {
             guard let grant else { throw ModuleGrantError.invalid }
             try await ModuleHLSPreflight.verify(url, grant: grant)
         }
-        state.addMedia(url, title: title)
+        state.addMedia(url.absoluteString, title: title)
     }
 
     private func openVariant(_ choice: ModuleStreamChoice) async {
