@@ -1,0 +1,8 @@
+.build/
+DerivedData/
+*.ipa
+*.xcuserstate
+xcuserdata/
+AniChill.xcodeproj/
+.env
+.DS_Store

@@ -1,0 +1,365 @@
+import SwiftUI
+import AVKit
+import UniformTypeIdentifiers
+import AniChillCore
+
+@main
+struct AniChillApp: App {
+    @StateObject private var state = AppState()
+    var body: some Scene {
+        WindowGroup {
+            RootView().environmentObject(state).preferredColorScheme(.dark)
+        }
+    }
+}
+
+struct SavedRepository: Codable, Identifiable {
+    var url: String
+    var index: RepositoryIndex
+    var id: String { url }
+}
+
+struct MediaItem: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var title: String
+    var url: URL
+    var localFilename: String?
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var repositories: [SavedRepository] = []
+    @Published var media: [MediaItem] = []
+    @Published var error: String?
+    @Published var importing = false
+    @Published var downloading = false
+    @Published var active: MediaItem?
+    private let defaults = UserDefaults.standard
+    private let fm = FileManager.default
+
+    init() {
+        if let data = defaults.data(forKey: "repositories"), let saved = try? JSONDecoder().decode([SavedRepository].self, from: data) { repositories = saved }
+        if let data = defaults.data(forKey: "media"), let saved = try? JSONDecoder().decode([MediaItem].self, from: data) { media = saved }
+    }
+    private func persist() {
+        if let data = try? JSONEncoder().encode(repositories) { defaults.set(data, forKey: "repositories") }
+        if let data = try? JSONEncoder().encode(media) { defaults.set(data, forKey: "media") }
+    }
+    func importRepository(_ input: String) async {
+        guard !importing else { return }
+        importing = true; defer { importing = false }
+        do {
+            let url = try RepositoryParser.indexURL(input).absoluteString
+            let index = try await RepositoryParser.fetch(url)
+            repositories.removeAll { $0.url == url }
+            repositories.append(.init(url: url, index: index))
+            persist()
+        } catch { self.error = error.localizedDescription }
+    }
+    func removeRepository(_ repo: SavedRepository) {
+        repositories.removeAll { $0.id == repo.id }; persist()
+    }
+    func addMedia(_ input: String, title: String) {
+        guard let url = RepositoryParser.httpsURL(input.trimmingCharacters(in: .whitespacesAndNewlines)) else { error = "Enter an HTTPS media URL."; return }
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let item = MediaItem(title: name.isEmpty ? (url.deletingPathExtension().lastPathComponent.isEmpty ? "Media" : url.deletingPathExtension().lastPathComponent) : name, url: url)
+        media.insert(item, at: 0); persist(); active = item
+    }
+    func offlineURL(for item: MediaItem) -> URL? {
+        guard let filename = item.localFilename, let folder = try? offlineFolder() else { return nil }
+        let url = folder.appendingPathComponent(filename)
+        return fm.fileExists(atPath: url.path) ? url : nil
+    }
+    private func offlineFolder() throws -> URL {
+        let root = try fm.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let folder = root.appendingPathComponent("OfflineMedia", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+    func importLocal(_ input: URL) {
+        do {
+            let accessed = input.startAccessingSecurityScopedResource()
+            defer { if accessed { input.stopAccessingSecurityScopedResource() } }
+            let ext = input.pathExtension.lowercased()
+            guard ["mp4","mov","m4v"].contains(ext) else { error = "Choose an MP4, MOV or M4V file."; return }
+            let filename = UUID().uuidString + "." + ext
+            let destination = try offlineFolder().appendingPathComponent(filename)
+            try fm.copyItem(at: input, to: destination)
+            let item = MediaItem(title: input.deletingPathExtension().lastPathComponent, url: destination, localFilename: filename)
+            media.insert(item, at: 0); persist(); active = item
+        } catch { self.error = error.localizedDescription }
+    }
+    func download(_ item: MediaItem) async {
+        guard !downloading, offlineURL(for: item) == nil, item.url.scheme == "https" else { return }
+        let ext = item.url.pathExtension.lowercased()
+        guard ["mp4","mov","m4v"].contains(ext) else { error = "Offline saving currently supports direct MP4, MOV and M4V files only."; return }
+        downloading = true; defer { downloading = false }
+        do {
+            let (temp, response) = try await URLSession.shared.download(from: item.url)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), http.url?.scheme == "https", let mime = http.mimeType, mime.hasPrefix("video/") || mime == "application/octet-stream" else { throw RepositoryError.invalidResponse }
+            let filename = UUID().uuidString + "." + ext
+            let destination = try offlineFolder().appendingPathComponent(filename)
+            try fm.moveItem(at: temp, to: destination)
+            if let index = media.firstIndex(where: { $0.id == item.id }) { media[index].localFilename = filename; persist() }
+            else { try? fm.removeItem(at: destination) }
+        } catch { self.error = error.localizedDescription }
+    }
+    func delete(_ item: MediaItem) {
+        if let local = offlineURL(for: item) { try? fm.removeItem(at: local) }
+        media.removeAll { $0.id == item.id }; persist()
+    }
+}
+
+private struct GlassPanel<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        content.padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+            .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.white.opacity(0.10)))
+    }
+}
+
+private struct CinemaBackground: View {
+    var body: some View {
+        ZStack {
+            Color(red: 0.035, green: 0.043, blue: 0.075)
+            LinearGradient(colors: [Color.indigo.opacity(0.45), .clear, Color.cyan.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }.ignoresSafeArea()
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject private var state: AppState
+    var body: some View {
+        TabView {
+            HomeView().tabItem { Label("Home", systemImage: "house.fill") }
+            SourcesView().tabItem { Label("Sources", systemImage: "square.stack.3d.up") }
+            LibraryView().tabItem { Label("Library", systemImage: "rectangle.stack") }
+            SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
+        }
+        .tint(.cyan)
+        .sheet(item: $state.active) { item in
+            PlaybackView(item: item, playbackURL: state.offlineURL(for: item) ?? item.url)
+        }
+        .alert("AniChill", isPresented: Binding(get: { state.error != nil }, set: { if !$0 { state.error = nil } })) {
+            Button("OK", role: .cancel) { state.error = nil }
+        } message: { Text(state.error ?? "") }
+    }
+}
+
+struct HomeView: View {
+    @EnvironmentObject private var state: AppState
+    @State private var address = ""
+    @State private var title = ""
+    @State private var showingFiles = false
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                CinemaBackground()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        HStack {
+                            Image(systemName: "play.circle.fill").font(.system(size: 34)).foregroundStyle(.cyan)
+                            Text("AniChill").font(.system(size: 34, weight: .bold, design: .rounded))
+                        }
+                        Text("Your media, your way.").font(.title3).foregroundStyle(.secondary)
+                        GlassPanel {
+                            VStack(alignment: .leading, spacing: 14) {
+                                Label("Open media", systemImage: "play.rectangle").font(.title2.bold())
+                                TextField("Title (optional)", text: $title).textFieldStyle(.roundedBorder)
+                                TextField("https://…", text: $address).textFieldStyle(.roundedBorder).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                Button { state.addMedia(address, title: title) } label: {
+                                    Label("Play link", systemImage: "play.fill").frame(maxWidth: .infinity)
+                                }.buttonStyle(.borderedProminent).disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                Button { showingFiles = true } label: { Label("Open local video", systemImage: "folder") }.buttonStyle(.bordered)
+                            }
+                        }
+                        if !state.media.isEmpty {
+                            Text("Recent media").font(.title2.bold())
+                            ForEach(state.media.prefix(5)) { item in
+                                Button { state.active = item } label: {
+                                    GlassPanel {
+                                        HStack {
+                                            Image(systemName: "play.circle").font(.title2).foregroundStyle(.cyan)
+                                            Text(item.title).foregroundStyle(.primary).lineLimit(2)
+                                            Spacer()
+                                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }.padding(22).frame(maxWidth: 760)
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.movie]) { result in
+                switch result { case .success(let url): state.importLocal(url); case .failure(let error): state.error = error.localizedDescription }
+            }
+        }
+    }
+}
+
+struct SourcesView: View {
+    @EnvironmentObject private var state: AppState
+    @State private var address = ""
+    @State private var query = ""
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                CinemaBackground()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        GlassPanel {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text("Add a repository").font(.headline)
+                                TextField("Repository JSON or GitHub URL", text: $address).textFieldStyle(.roundedBorder).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                Button {
+                                    Task { await state.importRepository(address) }
+                                } label: {
+                                    HStack { if state.importing { ProgressView() }; Text("Import catalogue") }.frame(maxWidth: .infinity)
+                                }.buttonStyle(.borderedProminent).disabled(state.importing || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                Text("Catalogue preview only. Module installation and execution are not available in this build.").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        if !state.repositories.isEmpty {
+                            TextField("Search video modules", text: $query).textFieldStyle(.roundedBorder)
+                            ForEach(state.repositories) { repo in
+                                GlassPanel {
+                                    VStack(alignment: .leading, spacing: 12) {
+                                        HStack {
+                                            Text(repo.index.name).font(.title3.bold())
+                                            Spacer()
+                                            Button(role: .destructive) { state.removeRepository(repo) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                                        }
+                                        Text("\(repo.index.modules.filter(\.isVideo).count) video modules").font(.caption).foregroundStyle(.secondary)
+                                        Button("Refresh") { Task { await state.importRepository(repo.url) } }.disabled(state.importing)
+                                        ForEach(repo.index.modules.filter { $0.isVideo && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.category.localizedCaseInsensitiveContains(query)) }) { module in
+                                            Divider()
+                                            NavigationLink {
+                                                ModuleDetail(module: module)
+                                            } label: {
+                                                HStack(spacing: 12) {
+                                                    Image(systemName: "film.stack").font(.title2).foregroundStyle(.cyan).frame(width: 38)
+                                                    VStack(alignment: .leading, spacing: 4) {
+                                                        Text(module.title).font(.headline).foregroundStyle(.primary)
+                                                        Text([module.category, module.version, module.presentation?.language].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                                                    }
+                                                    Spacer()
+                                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                                }
+                                            }.buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            ContentUnavailableView("No repositories", systemImage: "square.stack.3d.up", description: Text("Import a repository to browse its video modules."))
+                        }
+                    }.padding(20).frame(maxWidth: 800)
+                }
+            }.navigationTitle("Sources")
+        }
+    }
+}
+
+struct ModuleDetail: View {
+    let module: ModuleInfo
+    var body: some View {
+        List {
+            Section("Module") {
+                LabeledContent("Name", value: module.title)
+                LabeledContent("Version", value: module.version ?? "Unknown")
+                LabeledContent("Category", value: module.category)
+                LabeledContent("Language", value: module.presentation?.language ?? "Unknown")
+                LabeledContent("Signature metadata", value: module.signature == nil ? "Not provided" : "Present · unverified")
+                LabeledContent("Runtime", value: "Not supported yet")
+            }
+            if let changes = module.changelog, !changes.isEmpty {
+                Section("Release notes") { ForEach(changes.indices, id: \.self) { index in Text(changes[index]) } }
+            }
+        }.navigationTitle(module.title)
+    }
+}
+
+struct LibraryView: View {
+    @EnvironmentObject private var state: AppState
+    @State private var offlineOnly = false
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                CinemaBackground()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Toggle("Offline only", isOn: $offlineOnly).padding(.horizontal)
+                        if state.media.filter({ !offlineOnly || state.offlineURL(for: $0) != nil }).isEmpty {
+                            ContentUnavailableView("No saved media", systemImage: "rectangle.stack", description: Text("Open a link or local file to get started."))
+                        }
+                        ForEach(state.media.filter { !offlineOnly || state.offlineURL(for: $0) != nil }) { item in
+                            GlassPanel {
+                                HStack {
+                                    Button { state.active = item } label: {
+                                        HStack {
+                                            Image(systemName: "play.circle.fill").font(.title).foregroundStyle(.cyan)
+                                            VStack(alignment: .leading) {
+                                                Text(item.title).foregroundStyle(.primary)
+                                                Text(state.offlineURL(for: item) == nil ? "Streaming link" : "Available offline").font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }
+                                    }.buttonStyle(.plain)
+                                    Spacer()
+                                    if state.offlineURL(for: item) == nil {
+                                        Button { Task { await state.download(item) } } label: { Image(systemName: "arrow.down.circle") }.disabled(state.downloading).accessibilityLabel("Save offline")
+                                    }
+                                    Button(role: .destructive) { state.delete(item) } label: { Image(systemName: "trash") }.accessibilityLabel("Remove media")
+                                }
+                            }
+                        }
+                    }.padding(20).frame(maxWidth: 800)
+                }
+            }.navigationTitle("Library")
+        }
+    }
+}
+
+struct SettingsView: View {
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Playback") {
+                    LabeledContent("Engine", value: "AVPlayer")
+                    LabeledContent("MPV integration", value: "Planned")
+                }
+                Section("Accounts") {
+                    LabeledContent("AniList sync", value: "Not connected")
+                    Text("Account synchronization will be enabled after OAuth setup.").font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("About") {
+                    LabeledContent("AniChill", value: "0.1.0")
+                    Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }.navigationTitle("Settings")
+        }
+    }
+}
+
+struct PlaybackView: View {
+    let item: MediaItem
+    let playbackURL: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var player: AVPlayer?
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(item.title).font(.headline).lineLimit(1)
+                Spacer()
+                Button("Done") { dismiss() }
+            }.padding()
+            if let player { VideoPlayer(player: player).ignoresSafeArea(edges: .bottom) }
+            else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }.background(.black)
+            .onAppear { let instance = AVPlayer(url: playbackURL); player = instance; instance.play() }
+            .onDisappear { player?.pause(); player = nil }
+    }
+}
