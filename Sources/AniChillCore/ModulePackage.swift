@@ -9,7 +9,7 @@ public enum ModulePackageError: LocalizedError {
         case .invalidArchive: return "The module ZIP is invalid or damaged."
         case .unsafePath: return "The module contains an unsafe archive path."
         case .unexpectedEntry: return "The module contains an unsupported archive entry."
-        case .invalidManifest: return "The module needs exactly one valid JSON manifest in its top-level folder."
+        case .invalidManifest: return "The module needs exactly one module.json at the ZIP root or in a single top-level folder."
         case .invalidScript: return "The declared JavaScript entry is missing or invalid."
         case .invalidIdentity: return "The package identity or version does not match its repository entry."
         case .missingDigest: return "This repository entry has no SHA-256 digest."
@@ -28,6 +28,7 @@ public struct InspectedModulePackage: Sendable {
 /// Reads only JSON and JS files into bounded memory. No archive entry is written to disk.
 public enum ModulePackageInspector {
     public static let maxArchiveBytes = 12 * 1024 * 1024
+    public static let maxReviewBytes = 512 * 1024
     private static let maxExpandedBytes = 16 * 1024 * 1024
     private static let maxEntryBytes = 4 * 1024 * 1024
     private static let maxEntries = 64
@@ -41,7 +42,7 @@ public enum ModulePackageInspector {
         guard let archive = try? Archive(data: data, accessMode: .read) else { throw ModulePackageError.invalidArchive }
         var files: [String: Data] = [:]
         var seen = Set<String>()
-        var root: String?
+        var roots = Set<String>()
         var count = 0
         var declaredTotal: UInt64 = 0
         var expandedTotal = 0
@@ -51,12 +52,11 @@ public enum ModulePackageInspector {
             let path = entry.path
             let components = try safeComponents(path, directory: entry.type == .directory)
             guard let first = components.first else { throw ModulePackageError.unsafePath }
-            if let root, root != first { throw ModulePackageError.unsafePath }
-            root = first
+            roots.insert(first)
             let normalized = components.joined(separator: "/")
             guard seen.insert(normalized.lowercased()).inserted else { throw ModulePackageError.unsafePath }
             if entry.type == .directory { continue }
-            guard entry.type == .file, components.count >= 2 else { throw ModulePackageError.unexpectedEntry }
+            guard entry.type == .file else { throw ModulePackageError.unexpectedEntry }
             guard normalized.hasSuffix(".json") || normalized.hasSuffix(".js") else { throw ModulePackageError.unexpectedEntry }
             let declared = UInt64(entry.uncompressedSize)
             guard declared <= UInt64(maxEntryBytes), declaredTotal <= UInt64(maxExpandedBytes) - declared else { throw ModulePackageError.tooLarge }
@@ -70,11 +70,20 @@ public enum ModulePackageInspector {
             guard crc == entry.checksum, UInt64(bytes.count) == declared else { throw ModulePackageError.invalidArchive }
             files[normalized] = bytes
         }
-        guard let root else { throw ModulePackageError.invalidArchive }
+        guard !roots.isEmpty else { throw ModulePackageError.invalidArchive }
         let manifests = files.keys.filter { $0.hasSuffix(".json") }
         guard manifests.count == 1, let manifestPath = manifests.first,
-              manifestPath.split(separator: "/").count == 2,
               let manifestData = files[manifestPath] else { throw ModulePackageError.invalidManifest }
+        // Both layouts are supported: module.json at ZIP root, or one enclosing directory.
+        // The latter must still have exactly one root; mixed/wrapped layouts are rejected.
+        let prefix: String
+        if manifestPath == "module.json" {
+            prefix = ""
+        } else {
+            let components = manifestPath.split(separator: "/")
+            guard components.count == 2, roots.count == 1, let root = roots.first else { throw ModulePackageError.invalidManifest }
+            prefix = root + "/"
+        }
         let manifest = try ModuleManifest.decode(manifestData)
         if let expected {
             if let moduleId = expected.moduleId ?? expected.legacyId, moduleId != manifest.id { throw ModulePackageError.invalidIdentity }
@@ -83,7 +92,7 @@ public enum ModulePackageInspector {
             if let identity = expected.moduleIdentity, identity != manifest.moduleIdentity { throw ModulePackageError.invalidIdentity }
             if let number = expected.moduleIdentityNumber, number != manifest.moduleIdentityNumber { throw ModulePackageError.invalidIdentity }
         }
-        let entryPath = root + "/" + (try safeComponents(manifest.config.runtime.entry, directory: false)).joined(separator: "/")
+        let entryPath = prefix + (try safeComponents(manifest.config.runtime.entry, directory: false)).joined(separator: "/")
         guard let scriptData = files[entryPath], let script = String(data: scriptData, encoding: .utf8),
               !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ModulePackageError.invalidScript }
         return InspectedModulePackage(manifest: manifest, digest: PackageIntegrity.sha256(data), script: script, files: files.keys.sorted())

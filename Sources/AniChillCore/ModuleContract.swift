@@ -16,6 +16,7 @@ public struct ModuleManifest: Codable, Equatable, Sendable {
         public var runtime: Runtime
         public var caps: Limits?
         public var capabilities: Capabilities?
+        public var streamHeaders: [String:String]? = nil
     }
     public struct Capabilities: Codable, Equatable, Sendable {
         public var discovery_v1: Bool?

@@ -11,6 +11,7 @@ public struct ModuleGrantPayload: Codable, Equatable, Sendable {
     public let mediaURLs: [String]
     public var metadataRoutes: [String]? = nil
     public var jsonPostURLs: [String]? = nil
+    public var mediaRoutes: [String]? = nil
 }
 
 public struct SignedModuleGrant: Codable, Sendable {
@@ -46,7 +47,7 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
         guard payload.version == 1, payload.moduleId == manifest.id,
               payload.moduleVersion == manifest.moduleVersion, payload.sha256 == digest,
               digest.count == 64, digest.allSatisfy({ "0123456789abcdef".contains($0) }) else { throw ModuleGrantError.mismatch }
-        guard payload.metadataRoutes?.isEmpty != false, payload.jsonPostURLs?.isEmpty != false, payload.metadataURLs.count <= 16, payload.mediaURLs.count <= 32,
+        guard payload.metadataRoutes?.isEmpty != false, payload.jsonPostURLs?.isEmpty != false, payload.mediaRoutes?.isEmpty != false, payload.metadataURLs.count <= 16, payload.mediaURLs.count <= 32,
               Set(payload.metadataURLs).count == payload.metadataURLs.count,
               Set(payload.mediaURLs).count == payload.mediaURLs.count,
               payload.metadataURLs.allSatisfy(Self.supportsURL),
@@ -56,8 +57,9 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
 
     /// Explicit local review is a separate trust path, not vendor signature verification.
     /// The package is still bound to its exact digest, version, and permitted URLs.
-    public static func locallyReviewed(package: InspectedModulePackage, metadataURLs: [String], mediaURLs: [String], metadataRoutes: [String] = [], jsonPostURLs: [String] = []) throws -> Self {
-        guard metadataURLs.count <= 32, mediaURLs.count <= 64, metadataRoutes.count <= 16, jsonPostURLs.count <= 8,
+    public static func locallyReviewed(package: InspectedModulePackage, metadataURLs: [String], mediaURLs: [String], metadataRoutes: [String] = [], jsonPostURLs: [String] = [], mediaRoutes: [String] = []) throws -> Self {
+        guard metadataURLs.count <= 32, mediaURLs.count <= 64, metadataRoutes.count <= 16, jsonPostURLs.count <= 8, mediaRoutes.count <= 16,
+              Set(mediaRoutes).count == mediaRoutes.count, mediaRoutes.allSatisfy(ReviewedNetworkScope.supportsMediaRoute),
               Set(metadataRoutes).count == metadataRoutes.count, Set(jsonPostURLs).count == jsonPostURLs.count,
               metadataRoutes.allSatisfy(ReviewedNetworkScope.supportsRoute),
               jsonPostURLs.allSatisfy({ ReviewedNetworkScope.supportsRoute($0) && !$0.hasSuffix("/") }),
@@ -68,7 +70,7 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
                   ReviewedNetworkScope.immutableHLSResource(value)
               }) else { throw ModuleGrantError.unsupportedURL }
         let payload = ModuleGrantPayload(version: 1, moduleId: package.manifest.id, moduleVersion: package.manifest.moduleVersion,
-            sha256: package.digest, metadataURLs: metadataURLs, mediaURLs: mediaURLs, metadataRoutes: metadataRoutes, jsonPostURLs: jsonPostURLs)
+            sha256: package.digest, metadataURLs: metadataURLs, mediaURLs: mediaURLs, metadataRoutes: metadataRoutes, jsonPostURLs: jsonPostURLs, mediaRoutes: mediaRoutes)
         return Self(payload: payload, publisherFingerprint: "Locally reviewed — publisher not verified", publisherVerified: false)
     }
 
@@ -95,7 +97,7 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
     }
 
     public func approvedStream(_ stream: ModuleStream) -> URL? {
-        guard payload.mediaURLs.contains(stream.url), stream.headers?.isEmpty != false,
+        guard (payload.mediaURLs.contains(stream.url) || (!publisherVerified && (payload.mediaRoutes ?? []).contains { ReviewedNetworkScope.mediaRoute($0, permits: stream.url) })), stream.headers?.isEmpty != false,
               stream.isLive != true, let url = stream.validatedURL else { return nil }
         if url.pathExtension.lowercased() == "mp4", stream.streamType == nil || stream.streamType == "mp4" { return url }
         if !publisherVerified, ["mov","m4v"].contains(url.pathExtension.lowercased()),

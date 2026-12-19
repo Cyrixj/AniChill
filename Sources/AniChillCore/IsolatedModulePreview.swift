@@ -14,6 +14,7 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     private var navigation: CheckedContinuation<Void, Error>?
     private var pending: CheckedContinuation<String, Error>?
     private var deadline: Task<Void, Never>?
+    private var handlerTimeout: UInt64 = 8_000_000_000
 
     public init(reviewedFixture: InspectedModulePackage, pinnedDigest: String, broker: ModuleFetchBroker? = nil) throws {
         guard reviewedFixture.digest == pinnedDigest else { throw PackageIntegrityError.digestMismatch }
@@ -25,7 +26,8 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
 
     public convenience init(authorizedPackage: InspectedModulePackage, grant: VerifiedModuleGrant) throws {
         guard grant.matches(authorizedPackage) else { throw ModuleGrantError.mismatch }
-        try self.init(reviewedFixture: authorizedPackage, pinnedDigest: grant.payload.sha256, broker: ModuleFetchBroker(grant: grant))
+        try self.init(reviewedFixture: authorizedPackage, pinnedDigest: grant.payload.sha256, broker: ModuleFetchBroker(grant: grant, caps: authorizedPackage.manifest.config.caps))
+        if !grant.publisherVerified { handlerTimeout = UInt64(max(8000,min(30000,(authorizedPackage.manifest.config.caps?.timeoutMs ?? 8000) + 2000))) * 1_000_000 }
     }
 
     public func prepare() async throws {
@@ -112,8 +114,9 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
         """
         let json: String = try await withCheckedThrowingContinuation { continuation in
             pending = continuation
+            let timeout = handlerTimeout
             deadline = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                try? await Task.sleep(nanoseconds: timeout)
                 guard !Task.isCancelled else { return }
                 self?.finishCall(.failure(ModuleRuntimeError.rejected("Preview handler timed out.")))
                 self?.webView?.stopLoading()

@@ -15,6 +15,14 @@ final class DynamicScopeTests: XCTestCase {
         XCTAssertFalse(ReviewedNetworkScope.supportsRoute("https://api.example.com/"))
         XCTAssertFalse(ReviewedNetworkScope.supportsRoute(endpoint + "?x=1"))
     }
+    func testDirectVideoRouteDoesNotPermitOtherFormatsOrHosts() {
+        let scope = "https://media.example.com/videos/"
+        XCTAssertTrue(ReviewedNetworkScope.mediaRoute(scope, permits: scope + "episode.mp4?token=sample"))
+        XCTAssertFalse(ReviewedNetworkScope.mediaRoute(scope, permits: scope + "episode.m3u8"))
+        XCTAssertFalse(ReviewedNetworkScope.mediaRoute(scope, permits: "https://media.example.com.evil.test/videos/episode.mp4"))
+        XCTAssertFalse(ReviewedNetworkScope.mediaRoute(scope, permits: scope + "%2e%2e/private.mp4"))
+        XCTAssertFalse(ReviewedNetworkScope.supportsMediaRoute("https://media.example.com/"))
+    }
     @MainActor
     func testLiveDynamicModuleWhenRequested() async throws {
         guard let path = ProcessInfo.processInfo.environment["ANICHILL_DYNAMIC_FIXTURE"] else { throw XCTSkip("Dynamic module not requested") }

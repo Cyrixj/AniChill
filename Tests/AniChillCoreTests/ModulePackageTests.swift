@@ -103,4 +103,29 @@ final class ModulePackageTests: XCTestCase {
         XCTAssertEqual(details.genres, ["Animation"])
         XCTAssertEqual(details.year, 2026)
     }
+
+    func testFlatArchiveFormat() throws {
+        let data = try zip([("module.json", manifest), ("index.js", script)])
+        let item = try ModulePackageInspector.inspect(data)
+        XCTAssertEqual(item.manifest.id, "test-video")
+        XCTAssertEqual(item.script, script)
+        XCTAssertThrowsError(try ModulePackageInspector.inspect(zip([("module.json",manifest), ("index.js",script), ("native.dylib","data")])))
+        XCTAssertThrowsError(try ModulePackageInspector.inspect(zip([("module.json",manifest), ("index.js",script), ("nested/module.json",manifest)])))
+    }
+
+    func testLiveSynthetiqArchiveInspectionWhenRequested() async throws {
+        guard ProcessInfo.processInfo.environment["ANICHILL_SYNTHETIQ_INSPECT"] == "1" else { throw XCTSkip("Live external archive inspection not requested") }
+        let index = try await RepositoryParser.fetch(BuiltInRepositories.synthetiq)
+        for id in ["synthetiq-anime-v1","anipm-v1"] {
+            let entry = try XCTUnwrap(index.modules.first(where: {$0.id == id}))
+            let bytes = try await ModulePackageDownload.fetch(entry)
+            let actual = try ModulePackageInspector.inspect(bytes, expected: entry)
+            XCTAssertEqual(actual.manifest.id, id)
+            XCTAssertEqual(actual.digest, entry.sha256)
+            XCTAssertTrue(actual.files.contains("module.json"))
+            XCTAssertTrue(actual.files.contains("index.js"))
+            XCTAssertEqual(actual.manifest.contractVersion, 4)
+            // Only archive and metadata inspection; external JS is not executed.
+        }
+    }
 }

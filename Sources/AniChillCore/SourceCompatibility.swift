@@ -9,6 +9,7 @@ public struct SourceCompatibility: Equatable, Sendable {
         let contract = module.compatibility?["contractVersion"]
         if let contract { notes.append("Advertised contract v\(contract)") }
         else { notes.append("Contract version not advertised") }
+        if let flags = module.compatibility, flags["anigo"] != nil { notes.append("Advertises a vendor-specific runtime capability; package inspection does not establish playback compatibility") }
         if let minimum = module.minAppVersion { notes.append("Publisher minimum app version: \(minimum) (not an AniChill version)") }
         if module.signature != nil { notes.append("Vendor signature present; publisher verification unavailable") }
         if !module.isVideo { notes.append("Not a video module") }

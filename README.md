@@ -160,3 +160,9 @@ Repository format reference: https://synthetiq.uk/modules/
 - Queue direct media downloads, hand HLS downloads to AVFoundation, retain pending work for explicit resume after relaunch, and resolve up to three unwatched episodes for offline saving.
 - Local SRT/WebVTT overlays with timing offset, and one authorized alternative-stream recovery attempt on playback failure.
 - Vendor-specific package compatibility is not established; all previous URL and runtime permissions remain.
+
+### 0.15.0 — Integrated repository and package formats
+- Synthetiq catalogue is imported on first launch (cached on success; removable and re-addable); live refreshed with category, recommendation, language and installation filters.
+- Flat ZIP modules and older single-folder packages are validated with checksum and manifest identity checks. Multi-install saves up to eight selected packages inactive; each receives its own permissions before execution.
+- Larger code reviews use pages; reviewed modules can use capped parallel metadata requests and direct video URL routes explicitly granted by the user.
+- The live external package test verifies representative real package digests and manifest schemas, not streaming compatibility. Custom stream headers, live-specific runtimes, credentials and arbitrary HLS remain unsupported.

@@ -14,6 +14,7 @@ struct InstallReviewView: View {
                     if let url = item.repositoryURL { Text(url).font(.caption).textSelection(.enabled) }
                     LabeledContent("Hash verification", value: item.catalogueHashMatched ? "Catalogue match" : "Local digest only")
                     LabeledContent("Publisher signature", value: "Not verified")
+                    if let headers = item.manifest.config.streamHeaders, !headers.isEmpty { Text("Declares custom playback headers. These are not supported by AniChill’s current player contract.").font(.caption).foregroundStyle(.orange) }
                     Text(item.sha256).font(.caption.monospaced()).textSelection(.enabled)
                 }
                 Section {

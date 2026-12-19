@@ -9,11 +9,13 @@ struct LocalModuleReviewView: View {
     @State private var package: InspectedModulePackage?
     @State private var metadata = ""
     @State private var media = ""
+    @State private var mediaRoutes = ""
     @State private var routes = ""
     @State private var post = ""
     @State private var consent = false
     @State private var grant: VerifiedModuleGrant?
     @State private var failure: String?
+    @State private var codePage = 0
 
     var body: some View {
         List {
@@ -21,12 +23,27 @@ struct LocalModuleReviewView: View {
                 Text("Publisher not verified. Only approve code you trust and media you have permission to access. This approval expires when you leave this flow unless you explicitly enable it for combined search until the app closes.")
                 Text(item.sha256).font(.caption.monospaced()).textSelection(.enabled)
                 if let package {
-                    if package.script.utf8.count <= 100_000 {
-                        DisclosureGroup("View complete JavaScript entry") {
-                            ScrollView { Text(package.script).font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    if package.script.utf8.count <= ModulePackageInspector.maxReviewBytes {
+                        DisclosureGroup("Review JavaScript entry") {
+                            let pages = max(1,(package.script.count + 15999) / 16000)
+                            HStack {
+                                Button("Previous") { codePage = max(0, codePage - 1) }.disabled(codePage == 0)
+                                Spacer()
+                                Text("Page \(codePage + 1) of \(pages)").font(.caption)
+                                Spacer()
+                                Button("Next") { codePage = min(pages - 1, codePage + 1) }.disabled(codePage >= pages - 1)
+                            }.buttonStyle(.borderless)
+                            ScrollView { Text(String(package.script.dropFirst(codePage * 16000).prefix(16000))).font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                                 .frame(maxHeight: 350)
                         }
-                    } else { Text("Entry too large for in-app review.").foregroundStyle(.red) }
+                    } else { Text("Entry exceeds the 512 KiB review limit.").foregroundStyle(.red) }
+                    if let base = package.manifest.config.baseUrl, ReviewedNetworkScope.supportsMetadata(base) {
+                        HStack {
+                            Text(base).font(.caption).textSelection(.enabled)
+                            Spacer()
+                            Button("Add exact URL") { if !urls(metadata).contains(base) { metadata = [metadata,base].filter { !$0.isEmpty }.joined(separator: "\n"); reset() } }.font(.caption)
+                        }
+                    }
                     ForEach(SourceCompatibility.entryHints(package), id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
                     if package.digest == NetworkDemo.dynamicDigest {
                         Button("Load original dynamic test permissions") {
@@ -66,11 +83,16 @@ struct LocalModuleReviewView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onChange(of: media) { _, _ in reset() }
             }
+            Section("Dynamic direct video routes (optional)") {
+                Text("Explicit public HTTPS file path or directory for MP4/MOV/M4V with changing query parameters. No whole-host permissions, headers or HLS routes.").font(.caption).foregroundStyle(.secondary)
+                TextEditor(text: $mediaRoutes).font(.caption.monospaced()).frame(minHeight: 75)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of: mediaRoutes) { _, _ in reset() }
+            }
             Section {
                 Toggle("I reviewed the code and approve these requests", isOn: $consent)
                     .onChange(of: consent) { _, value in if !value { grant = nil } }
                 Button("Approve for this session") { approve() }
-                    .disabled(!consent || package == nil || (package?.script.utf8.count ?? 0) > 100_000)
+                    .disabled(!consent || package == nil || (package?.script.utf8.count ?? 0) > ModulePackageInspector.maxReviewBytes)
                 if let grant, consent {
                     NavigationLink("Open reviewed source") { NetworkDemoView(installed: item, grant: grant, initialCard: initialCard) }
                     Button("Enable in combined search for this app session") {
@@ -96,6 +118,7 @@ struct LocalModuleReviewView: View {
                         media = saved.mediaURLs.joined(separator: "\n")
                         routes = (saved.metadataRoutes ?? []).joined(separator: "\n")
                         post = (saved.jsonPostURLs ?? []).joined(separator: "\n")
+                        mediaRoutes = (saved.mediaRoutes ?? []).joined(separator: "\n")
                     }
                 }
                 catch { failure = error.localizedDescription }
@@ -107,8 +130,8 @@ struct LocalModuleReviewView: View {
         text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
     private func approve() {
-        guard let package, consent, package.script.utf8.count <= 100_000 else { return }
-        do { grant = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: urls(metadata), mediaURLs: urls(media), metadataRoutes: urls(routes), jsonPostURLs: urls(post)); failure = nil }
+        guard let package, consent, package.script.utf8.count <= ModulePackageInspector.maxReviewBytes else { return }
+        do { grant = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: urls(metadata), mediaURLs: urls(media), metadataRoutes: urls(routes), jsonPostURLs: urls(post), mediaRoutes: urls(mediaRoutes)); failure = nil }
         catch { grant = nil; failure = error.localizedDescription }
     }
 }

@@ -38,6 +38,16 @@ public enum ReviewedNetworkScope {
         return scope.path.hasSuffix("/") ? target.path.hasPrefix(scope.path) : target.path == scope.path
     }
 
+    /// Opt-in direct file path or directory, never a whole host, HLS manifest or embedded player.
+    public static func supportsMediaRoute(_ value: String) -> Bool {
+        guard supportsRoute(value), let url = URL(string: value) else { return false }
+        return value.hasSuffix("/") || ["mp4","m4v","mov"].contains(url.pathExtension.lowercased())
+    }
+    public static func mediaRoute(_ scope: String, permits value: String) -> Bool {
+        guard supportsMediaRoute(scope), route(scope, permits: value), let url = URL(string: value) else { return false }
+        return ["mp4","m4v","mov"].contains(url.pathExtension.lowercased())
+    }
+
     public static func directMedia(_ value: String) -> Bool {
         guard supportsMetadata(value), let url = URL(string: value), url.query == nil else { return false }
         return ["mp4", "m4v", "mov"].contains(url.pathExtension.lowercased())

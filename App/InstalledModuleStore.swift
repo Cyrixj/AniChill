@@ -117,6 +117,40 @@ final class InstalledModuleStore: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
+    struct BatchOutcome: Identifiable {
+        let id: String
+        let title: String
+        let message: String
+        let succeeded: Bool
+    }
+    @Published private(set) var batchOutcomes: [BatchOutcome] = []
+    @Published private(set) var batchCurrent = ""
+    func installBatch(_ selected: [ModuleInfo], repositoryURL: String) async {
+        guard !busy, !selected.isEmpty else { return }
+        busy = true; batchOutcomes = []; defer { busy = false; batchCurrent = "" }
+        for candidate in selected.prefix(8) {
+            if Task.isCancelled { break }
+            batchCurrent = candidate.title
+            if modules.contains(where: { $0.id == candidate.id }) {
+                batchOutcomes.append(.init(id: candidate.id,title: candidate.title,message: "Already installed. Use individual update review.",succeeded: false))
+                continue
+            }
+            do {
+                let bytes = try await ModulePackageDownload.fetch(candidate)
+                let package = try await Task.detached { try ModulePackageInspector.inspect(bytes, expected: candidate) }.value
+                try Task.checkCancellation()
+                let target = try directory().appendingPathComponent(package.digest + ".zip")
+                let item = InstalledModule(manifest: package.manifest, sha256: package.digest, origin: "Repository batch", catalogueHashMatched: true, installedAt: Date(), repositoryURL: repositoryURL)
+                try bytes.write(to: target, options: .atomic)
+                try persist((modules + [item]).sorted { $0.manifest.name.localizedCaseInsensitiveCompare($1.manifest.name) == .orderedAscending })
+                batchOutcomes.append(.init(id: candidate.id,title: candidate.title,message: "Verified and saved inactive",succeeded: true))
+            } catch {
+                if Task.isCancelled { break }
+                batchOutcomes.append(.init(id: candidate.id,title: candidate.title,message: SourceFailure.message(stage: "Inspect package", error: error),succeeded: false))
+            }
+        }
+    }
+
     private func prepare(_ package: InspectedModulePackage, data: Data, origin: String, hashMatched: Bool, repositoryURL: String? = nil) {
         pendingData = data
         pending = InstalledModule(manifest: package.manifest, sha256: package.digest, origin: origin, catalogueHashMatched: hashMatched, installedAt: Date(), repositoryURL: repositoryURL)
@@ -175,8 +209,8 @@ final class InstalledModuleStore: ObservableObject {
                 let package = try load(item)
                 let grant: VerifiedModuleGrant
                 if let scope = rememberedScope(item) {
-                    guard package.script.utf8.count <= 100_000 else { throw ModuleGrantError.invalid }
-                    grant = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: scope.metadataURLs, mediaURLs: scope.mediaURLs, metadataRoutes: scope.metadataRoutes ?? [], jsonPostURLs: scope.jsonPostURLs ?? [])
+                    guard package.script.utf8.count <= ModulePackageInspector.maxReviewBytes else { throw ModuleGrantError.invalid }
+                    grant = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: scope.metadataURLs, mediaURLs: scope.mediaURLs, metadataRoutes: scope.metadataRoutes ?? [], jsonPostURLs: scope.jsonPostURLs ?? [], mediaRoutes: scope.mediaRoutes ?? [])
                 } else if let (key, envelope) = savedApproval(item), let bytes = Data(base64Encoded: key.trimmingCharacters(in: .whitespacesAndNewlines)) {
                     grant = try VerifiedModuleGrant.verify(Data(envelope.utf8), trustedKey: bytes, manifest: package.manifest, digest: package.digest)
                 } else { throw ModuleGrantError.invalid }

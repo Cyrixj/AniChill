@@ -26,12 +26,22 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
     private let grant: VerifiedModuleGrant?
     private static let acceptedTypes: Set<String> = ["application/json", "text/html", "text/plain", "*/*", "application/json, text/plain, */*"]
     private var calls = 0
-    private var inFlight = false
+    private var inFlight = 0
+    private var reservedBytes = 0
+    private let responseLimit: Int
+    private let concurrency: Int
+    private let requestTimeout: Double
     public private(set) var lastIssue: String?
     func clearIssue() { lastIssue = nil }
 
-    public override init() { grant = nil; super.init() }
-    public init(grant: VerifiedModuleGrant) { self.grant = grant; super.init() }
+    public override init() { grant = nil; responseLimit = NetworkDemo.maxBytes; concurrency = 1; requestTimeout = 5; super.init() }
+    public init(grant: VerifiedModuleGrant, caps: ModuleManifest.Limits? = nil) {
+        self.grant = grant
+        responseLimit = grant.publisherVerified ? NetworkDemo.maxBytes : min(2_500_000,max(16384,caps?.maxResponseBytes ?? NetworkDemo.reviewedMaxBytes))
+        concurrency = grant.publisherVerified ? 1 : min(4,max(1,caps?.maxConcurrentRequests ?? 1))
+        requestTimeout = grant.publisherVerified ? 5 : min(20,max(5,Double(caps?.timeoutMs ?? 6000)/1000))
+        super.init()
+    }
 
     public static func permits(url: String, method: String) -> Bool {
         url == NetworkDemo.catalog && method == "GET"
@@ -50,8 +60,13 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
               headers.allSatisfy({ ($0.key.lowercased() == "accept" && Self.acceptedTypes.contains($0.value)) ||
                   (method == "POST" && $0.key.lowercased() == "content-type" && $0.value == "application/json") }),
               headers.count <= 2, Set(headers.keys.map { $0.lowercased() }).count == headers.count,
-              !inFlight, calls < (grant?.publisherVerified == false ? 60 : 24) else {
-            lastIssue = "Request denied: URL, method, headers, or request quota not approved."
+              inFlight < concurrency, calls < (grant?.publisherVerified == false ? 80 : 24) else {
+            let hint: String
+            if let value = (message.body as? [String:Any])?["url"] as? String, var components = URLComponents(string: value),
+               ReviewedNetworkScope.supportsMetadata(value) {
+                components.query = nil; hint = " Endpoint: " + String((components.string ?? "").prefix(240))
+            } else { hint = "" }
+            lastIssue = "Request denied: URL, method, headers, or request quota not approved." + hint
             replyHandler(nil, "Module request denied by network permissions or quota.")
             return
         }
@@ -68,17 +83,18 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
             guard request["hasBody"] as? Bool == false else { replyHandler(nil, "Unexpected request body"); return }
             body = nil
         }
-        calls += 1; inFlight = true
         let hint = (request["maxBytesHint"] as? Int) ?? NetworkDemo.maxBytes
-        let ceiling = grant?.publisherVerified == false ? NetworkDemo.reviewedMaxBytes : NetworkDemo.maxBytes
-        let limit = max(1, min(hint, ceiling))
+        let limit = max(1, min(hint, responseLimit))
+        guard reservedBytes <= 12 * 1024 * 1024 - limit else { lastIssue = "Module response budget exhausted."; replyHandler(nil,lastIssue); return }
+        calls += 1; inFlight += 1; reservedBytes += limit
         Task { @MainActor in
-            defer { inFlight = false }
+            defer { inFlight -= 1 }
             do {
                 if grant?.publisherVerified == false {
                     guard let host = URL(string: url)?.host, await PublicDNS.check(host) else { throw ModuleRuntimeError.rejected("Non-public DNS destination") }
                 }
-                let response = try await Self.fetchApproved(url: url, limit: limit, accept: headers.first(where: { $0.key.lowercased() == "accept" })?.value ?? "application/json", method: method, body: body)
+                let response = try await Self.fetchApproved(url: url, limit: limit, accept: headers.first(where: { $0.key.lowercased() == "accept" })?.value ?? "application/json", method: method, body: body, timeout: requestTimeout)
+                reservedBytes -= max(0,limit - (response["bodyBytes"] as? Int ?? limit))
                 if let status = response["status"] as? Int, !(200..<300).contains(status) { lastIssue = "Source returned HTTP \(status)." }
                 else if response["bodyDropped"] as? Bool == true { lastIssue = "Response exceeded the body limit or was not UTF-8." }
                 replyHandler(response, nil)
@@ -91,15 +107,15 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         try await fetchApproved(url: NetworkDemo.catalog, limit: limit)
     }
 
-    private static func fetchApproved(url: String, limit: Int, accept: String = "application/json", method: String = "GET", body: Data? = nil) async throws -> [String: Any] {
+    private static func fetchApproved(url: String, limit: Int, accept: String = "application/json", method: String = "GET", body: Data? = nil, timeout: Double = 5) async throws -> [String: Any] {
         guard let endpoint = URL(string: url) else { throw ModuleRuntimeError.invalidResult }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
-        configuration.timeoutIntervalForRequest = 5
-        configuration.timeoutIntervalForResource = 6
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout + 1
         let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: endpoint)
@@ -108,7 +124,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         request.setValue(accept, forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.url == endpoint else { throw ModuleRuntimeError.invalidResult }
-        let maximum = max(1, min(limit, NetworkDemo.reviewedMaxBytes))
+        let maximum = max(1, min(limit, 2_500_000))
         var data = Data()
         var dropped = false
         for try await byte in bytes {

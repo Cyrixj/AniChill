@@ -13,7 +13,7 @@ struct AniChillApp: App {
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(state).environmentObject(packages).preferredColorScheme(.dark)
-                .task { await state.restoreDownloads() }
+                .task { await state.restoreDownloads(); await state.bootstrapRepository() }
         }
     }
 }
@@ -21,6 +21,7 @@ struct AniChillApp: App {
 struct SavedRepository: Codable, Identifiable {
     var url: String
     var index: RepositoryIndex
+    var refreshedAt: Date? = nil
     var id: String { url }
 }
 
@@ -51,6 +52,7 @@ final class AppState: ObservableObject {
     @Published var watchedEpisodes: Set<LocalEpisodeKey> = []
     @Published var error: String?
     @Published var importing = false
+    @Published private(set) var repositoryNotice: String?
     @Published var downloading = false
     @Published var directDownloadID: UUID?
     @Published private(set) var downloadQueue: [UUID] = []
@@ -127,16 +129,28 @@ final class AppState: ObservableObject {
         if let data = try? JSONEncoder().encode(repositories) { defaults.set(data, forKey: "repositories") }
         if let data = try? JSONEncoder().encode(media) { defaults.set(data, forKey: "media") }
     }
-    func importRepository(_ input: String) async {
+    func bootstrapRepository() async {
+        guard !defaults.bool(forKey: "builtInSynthetiqConfigured") else { return }
+        if repositories.contains(where: { $0.url == BuiltInRepositories.synthetiq }) {
+            defaults.set(true, forKey: "builtInSynthetiqConfigured")
+            return
+        }
+        await importRepository(BuiltInRepositories.synthetiq, quiet: true)
+    }
+    func importRepository(_ input: String, quiet: Bool = false) async {
         guard !importing else { return }
         importing = true; defer { importing = false }
         do {
             let url = try RepositoryParser.indexURL(input).absoluteString
             let index = try await RepositoryParser.fetch(url)
             repositories.removeAll { $0.url == url }
-            repositories.append(.init(url: url, index: index))
+            repositories.append(.init(url: url, index: index, refreshedAt: Date()))
+            if url == BuiltInRepositories.synthetiq { defaults.set(true, forKey: "builtInSynthetiqConfigured"); repositoryNotice = nil }
             persist()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            if quiet { repositoryNotice = "Synthetiq catalogue could not load. Retry in Sources." }
+            else { self.error = error.localizedDescription }
+        }
     }
     func refreshRepositories() async {
         guard !importing else { return }
@@ -147,13 +161,14 @@ final class AppState: ObservableObject {
             if Task.isCancelled { break }
             do {
                 let index = try await RepositoryParser.fetch(url)
-                if let i = repositories.firstIndex(where: { $0.url == url }) { repositories[i].index = index }
+                if let i = repositories.firstIndex(where: { $0.url == url }) { repositories[i].index = index; repositories[i].refreshedAt = Date() }
             } catch { failures += 1 }
         }
         persist()
         if failures > 0 { error = "\(failures) repository refresh(es) failed. Existing catalogues were kept." }
     }
     func removeRepository(_ repo: SavedRepository) {
+        if repo.url == BuiltInRepositories.synthetiq { defaults.set(true, forKey: "builtInSynthetiqConfigured") }
         repositories.removeAll { $0.id == repo.id }; persist()
     }
     func addMedia(_ input: String, title: String, episode: LocalEpisodeInfo? = nil, qualityLabel: String? = nil, afterDismissal: Bool = false) {
@@ -380,46 +395,47 @@ struct SourcesView: View {
                                 }
                             }
                         }
-                        if !state.repositories.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
                             HStack {
-                                TextField("Search video modules", text: $query).textFieldStyle(.roundedBorder)
+                                Text("Repositories").font(.title2.bold())
+                                Spacer()
                                 Button { Task { await state.refreshRepositories() } } label: { Image(systemName: "arrow.clockwise") }.disabled(state.importing)
                             }
-                            Toggle("Automatically check for module changes", isOn: $autoCheckSources)
-                            ForEach(state.repositories) { repo in
-                                GlassPanel {
-                                    VStack(alignment: .leading, spacing: 12) {
+                            if let notice = state.repositoryNotice { Text(notice).font(.caption).foregroundStyle(.orange) }
+                            if !state.repositories.contains(where: { $0.url == BuiltInRepositories.synthetiq }) {
+                                Button {
+                                    Task { await state.importRepository(BuiltInRepositories.synthetiq) }
+                                } label: {
+                                    GlassPanel {
                                         HStack {
-                                            Text(repo.index.name).font(.title3.bold())
+                                            Image(systemName: "square.stack.3d.up.fill").font(.title2).foregroundStyle(.cyan)
+                                            VStack(alignment: .leading) {
+                                                Text("Synthetiq Modules").font(.headline)
+                                                Text("Add catalogue").font(.caption).foregroundStyle(.secondary)
+                                            }
                                             Spacer()
-                                            Button(role: .destructive) { state.removeRepository(repo) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
-                                        }
-                                        Text("\(repo.index.modules.filter(\.isVideo).count) video modules").font(.caption).foregroundStyle(.secondary)
-                                        Button("Refresh") { Task { await state.importRepository(repo.url) } }.disabled(state.importing)
-                                        ForEach(repo.index.modules.filter { $0.isVideo && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.category.localizedCaseInsensitiveContains(query)) }) { module in
-                                            Divider()
-                                            NavigationLink {
-                                                ModuleDetail(module: module, repositoryURL: repo.url)
-                                            } label: {
-                                                HStack(spacing: 12) {
-                                                    Image(systemName: "film.stack").font(.title2).foregroundStyle(.cyan).frame(width: 38)
-                                                    VStack(alignment: .leading, spacing: 4) {
-                                                        Text(module.title).font(.headline).foregroundStyle(.primary)
-                                                        if let status = packages.updateStatus(module, repositoryURL: repo.url), status == .versionChanged || status == .republished {
-                                                            Text(status == .republished ? "Digest changed" : "Version changed").font(.caption.bold()).foregroundStyle(.orange)
-                                                        }
-                                                        Text([module.category, module.version, module.presentation?.language].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                                                    }
-                                                    Spacer()
-                                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                                                }
-                                            }.buttonStyle(.plain)
+                                            if state.importing { ProgressView() } else { Image(systemName: "plus.circle.fill") }
                                         }
                                     }
-                                }
+                                }.buttonStyle(.plain).disabled(state.importing)
                             }
-                        } else {
-                            ContentUnavailableView("No repositories", systemImage: "square.stack.3d.up", description: Text("Import a repository to browse its video modules."))
+                            ForEach(state.repositories) { repo in
+                                NavigationLink { RepositoryBrowserView(repositoryURL: repo.url) } label: {
+                                    GlassPanel {
+                                        HStack(spacing: 14) {
+                                            Image(systemName: "film.stack").font(.title2).foregroundStyle(.cyan)
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text(repo.index.name).font(.headline).foregroundStyle(.primary)
+                                                Text("\(repo.index.modules.filter(\.isVideo).count) video · \(repo.index.modules.count) total").font(.caption).foregroundStyle(.secondary)
+                                                if let checked = repo.refreshedAt { Text("Updated " + checked.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary) }
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }.buttonStyle(.plain)
+                            }
+                            Toggle("Automatically check for module changes", isOn: $autoCheckSources).font(.subheadline)
                         }
                     }.padding(20).frame(maxWidth: 800)
                 }
@@ -453,7 +469,13 @@ struct ModuleDetail: View {
                 LabeledContent("Category", value: module.category)
                 LabeledContent("Language", value: module.presentation?.language ?? "Unknown")
                 LabeledContent("Signature metadata", value: module.signature == nil ? "Not provided" : "Present · unverified")
-                LabeledContent("Runtime", value: "Inactive")
+                if let installed = packages.modules.first(where: { $0.id == module.id }) {
+                    LabeledContent("Runtime", value: packages.sessionGrants[installed.id] == nil ? "Installed · inactive" : "Enabled")
+                    NavigationLink("Open source permissions") { ModuleAuthorizationView(item: installed) }
+                    if let grant = packages.sessionGrants[installed.id] {
+                        NavigationLink("Browse titles") { NetworkDemoView(installed: installed, grant: grant) }
+                    }
+                } else { LabeledContent("Runtime", value: "Not installed") }
                 if SourceCompatibility.evaluate(module).readyForInspection {
                     Button {
                         Task { await packages.inspectRemote(module, repositoryURL: repositoryURL) }
@@ -593,7 +615,7 @@ struct SettingsView: View {
                 }
                 Section("Privacy") { Text("Watch progress, favorites and watchlists stay on this device. No account required.").font(.footnote) }
                 Section("About") {
-                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.14.0")
+                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.15.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")
