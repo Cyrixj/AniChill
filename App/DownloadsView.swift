@@ -5,10 +5,13 @@ struct DownloadsView: View {
     @EnvironmentObject private var state: AppState
     @State private var pendingRemoval: MediaItem?
     private var items: [MediaItem] {
-        state.media.filter { state.offlineURL(for: $0) != nil || state.hls.records[$0.id] != nil || state.directDownloadID == $0.id }
+        state.media.filter { state.offlineURL(for: $0) != nil || state.hls.records[$0.id] != nil || state.directDownloadID == $0.id || state.downloadQueue.contains($0.id) || state.downloadFailures[$0.id] != nil }
     }
     var body: some View {
         List {
+            if !state.downloadQueue.isEmpty {
+                Section { Button("Resume queued downloads") { state.resumeQueue() } }
+            }
             if items.isEmpty {
                 ContentUnavailableView("No downloads", systemImage: "arrow.down.circle", description: Text("Save a supported video from the library to watch offline."))
             }
@@ -28,6 +31,13 @@ struct DownloadsView: View {
                     } else if state.directDownloadID == item.id {
                         ProgressView()
                         Text("Downloading direct video…").font(.caption)
+                        Button("Cancel") { state.cancelDownload(item.id) }
+                    } else if state.downloadQueue.contains(item.id) {
+                        Label("Queued", systemImage: "clock").font(.caption)
+                        Button("Cancel") { state.cancelDownload(item.id) }
+                    } else if let failure = state.downloadFailures[item.id] {
+                        Text(failure).font(.caption).foregroundStyle(.orange)
+                        Button("Retry") { state.enqueue(item) }
                     } else if let failure = state.hls.records[item.id]?.failure {
                         Text(failure).foregroundStyle(.orange).font(.caption)
                         Button("Retry") { Task { await state.download(item) } }

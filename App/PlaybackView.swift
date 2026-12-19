@@ -1,6 +1,8 @@
 import SwiftUI
 import AVKit
 import Combine
+import UniformTypeIdentifiers
+import AniChillCore
 
 @MainActor
 struct PlaybackView: View {
@@ -29,6 +31,14 @@ struct PlaybackView: View {
     @State private var nextTask: Task<Void,Never>?
     @State private var ended = false
     @State private var showControls = true
+    @State private var replacementURL: URL?
+    @State private var triedFallback = false
+    @AppStorage("automaticStreamFallback") private var autoFallback = true
+    @State private var showSubtitleImport = false
+    @State private var externalCues: [SubtitleCue] = []
+    @State private var subtitleOffset = 0.0
+    @State private var subtitleFile = ""
+    private var effectiveURL: URL { replacementURL ?? playbackURL }
     @AppStorage("autoNextEpisode") private var autoNext = true
     @AppStorage("skipSeconds") private var skipSeconds = 10
     @AppStorage("preferredAudioTrack") private var audioName = ""
@@ -48,7 +58,13 @@ struct PlaybackView: View {
                 Button { showControls.toggle() } label: { Image(systemName: showControls ? "chevron.down.circle" : "chevron.up.circle") }.accessibilityLabel(showControls ? "Hide player controls" : "Show player controls")
                 Button("Done") { dismiss() }
             }.padding()
-            if let player { VideoPlayer(player: player).frame(maxWidth: .infinity, maxHeight: .infinity) }
+            if let player {
+                VideoPlayer(player: player).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        let caption = SubtitleTrack.text(at: position - subtitleOffset, in: externalCues)
+                        if !caption.isEmpty { Text(caption).font(.system(size: 18, weight: .semibold)).multilineTextAlignment(.center).padding(8).background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 8)).padding(.bottom, 40).allowsHitTesting(false) }
+                    }
+            }
             else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             if showControls || failure != nil || nextFailure != nil {
             VStack(alignment: .leading, spacing: 10) {
@@ -60,7 +76,7 @@ struct PlaybackView: View {
                 }
                 if let failure {
                     Text(failure).font(.caption).foregroundStyle(.orange)
-                    Button("Retry") { attempt += 1 }.buttonStyle(.borderedProminent)
+                    Button("Retry") { triedFallback = false; attempt += 1 }.buttonStyle(.borderedProminent)
                 }
                 if duration > 0 {
                     Slider(value: Binding(get: { scrubbing ? scrubPosition : min(position, duration) }, set: { scrubPosition = $0 }), in: 0...duration, onEditingChanged: { editing in
@@ -96,11 +112,20 @@ struct PlaybackView: View {
                     }
                     if state.offlineURL(for: item) == nil && item.url.scheme == "https" {
                         Button { Task { await state.download(item) } } label: { Image(systemName: "arrow.down.circle") }
-                            .disabled(state.downloading || state.hls.isDownloading(item.id)).accessibilityLabel("Save offline")
+                            .disabled(state.downloadQueue.contains(item.id) || state.hls.isDownloading(item.id)).accessibilityLabel("Save offline")
                     }
                 }.font(.subheadline).buttonStyle(.bordered)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
+                        Menu {
+                            Button("Load SRT / VTT file") { showSubtitleImport = true }
+                            if !externalCues.isEmpty {
+                                Button("Delay +0.5s") { subtitleOffset = min(30, subtitleOffset + 0.5) }
+                                Button("Advance −0.5s") { subtitleOffset = max(-30, subtitleOffset - 0.5) }
+                                Button("Reset subtitle timing") { subtitleOffset = 0 }
+                                Button("Remove external subtitles", role: .destructive) { externalCues = []; subtitleFile = "" }
+                            }
+                        } label: { Label(subtitleFile.isEmpty ? "External subtitles" : String(format:"Sub offset %+.1fs", subtitleOffset), systemImage: "doc.text") }
                         if let audio {
                             Menu {
                                 ForEach(Array(audio.options.enumerated()), id: \.offset) { _, option in
@@ -128,7 +153,7 @@ struct PlaybackView: View {
                                 }
                             } label: { Label(selectedSubtitle.isEmpty ? "Subtitles" : selectedSubtitle, systemImage: "captions.bubble") }
                         }
-                        if playbackURL.pathExtension.lowercased() == "m3u8" {
+                        if effectiveURL.pathExtension.lowercased() == "m3u8" {
                             Menu {
                                 ForEach(qualityOptions, id: \.self) { rate in
                                     Button {
@@ -160,6 +185,18 @@ struct PlaybackView: View {
             }
         }.background(.black)
             .task(id: attempt) { await run() }
+            .fileImporter(isPresented: $showSubtitleImport, allowedContentTypes: [UTType(filenameExtension: "srt") ?? .plainText, UTType(filenameExtension: "vtt") ?? .plainText, .plainText]) { result in
+                do {
+                    let url = try result.get()
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max) <= 2 * 1024 * 1024 else { throw ModuleRuntimeError.rejected("Subtitle file exceeds 2 MB.") }
+                    let cues = SubtitleTrack.parse(try Data(contentsOf: url))
+                    guard !cues.isEmpty else { throw ModuleRuntimeError.rejected("No valid SRT or WebVTT cues found.") }
+                    externalCues = cues; subtitleOffset = 0; subtitleFile = url.lastPathComponent
+                    if let subtitles, subtitles.allowsEmptySelection { player?.currentItem?.select(nil, in: subtitles); selectedSubtitle = "Off" }
+                } catch { nextFailure = error.localizedDescription }
+            }
             .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
                 guard let finished = note.object as? AVPlayerItem, finished === player?.currentItem, !ended else { return }
                 ended = true
@@ -214,9 +251,9 @@ struct PlaybackView: View {
         speed = Float(max(0.5,min(2,savedSpeed)))
         failure = nil; audio = nil; subtitles = nil; selectedAudio = ""; selectedSubtitle = ""
         status = "Preparing media"; bitrate = nil
-        let asset = AVURLAsset(url: playbackURL)
+        let asset = AVURLAsset(url: effectiveURL)
         let media = AVPlayerItem(asset: asset)
-        if playbackURL.pathExtension.lowercased() == "m3u8" { media.preferredPeakBitRate = peakBitRate }
+        if effectiveURL.pathExtension.lowercased() == "m3u8" { media.preferredPeakBitRate = peakBitRate }
         let instance = AVPlayer(playerItem: media)
         instance.defaultRate = speed
         player = instance
@@ -226,6 +263,18 @@ struct PlaybackView: View {
         var ticks = 0
         while !Task.isCancelled && player === instance {
             if media.status == .failed {
+                if autoFallback && !triedFallback && item.episode != nil && !effectiveURL.isFileURL {
+                    triedFallback = true; status = "Finding approved alternative…"
+                    instance.pause()
+                    do {
+                        if let alternative = try await EpisodeContinuation.resolve(after: item, packages: packages, retrySame: true, excludeURL: effectiveURL), !Task.isCancelled {
+                            replacementURL = alternative.url
+                            state.replacePlaybackURL(item.id, url: alternative.url, quality: alternative.quality)
+                            attempt += 1
+                            return
+                        }
+                    } catch { if Task.isCancelled { return } }
+                }
                 status = "Playback failed"
                 let error = media.error as NSError?
                 failure = error.map { "\($0.domain) (\($0.code)). Check the source or connection." } ?? "Unable to open this media."
@@ -247,8 +296,8 @@ struct PlaybackView: View {
                     selectedAudio = media.currentMediaSelection.selectedMediaOption(in: a)?.displayName ?? ""
                 }
                 if let s {
-                    if preferSubtitles, let option = s.options.first(where: { $0.displayName == subtitleName }) ?? s.defaultOption ?? s.options.first { media.select(option, in: s) }
-                    else if !preferSubtitles && s.allowsEmptySelection { media.select(nil, in: s) }
+                    if externalCues.isEmpty && preferSubtitles, let option = s.options.first(where: { $0.displayName == subtitleName }) ?? s.defaultOption ?? s.options.first { media.select(option, in: s) }
+                    else if (!preferSubtitles || !externalCues.isEmpty) && s.allowsEmptySelection { media.select(nil, in: s) }
                     selectedSubtitle = media.currentMediaSelection.selectedMediaOption(in: s)?.displayName ?? "Off"
                 }
             }

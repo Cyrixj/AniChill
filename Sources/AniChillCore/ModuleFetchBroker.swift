@@ -139,5 +139,18 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         r.json = async () => JSON.parse(await r.text());
         return r;
     };
+    // Standard fetch syntax is only an adapter to the same permission-checked bridge.
+    globalThis.fetch = async (input, init = {}) => {
+        if (typeof input !== "string" && !(input instanceof URL)) throw new TypeError("Use a URL string");
+        if (init.credentials && init.credentials !== "omit" || init.redirect && init.redirect !== "error" && init.redirect !== "manual" || init.signal)
+            throw new TypeError("Credentials, automatic redirects and signals are not supported");
+        const headers = {};
+        for (const [key, value] of new Headers(init.headers || {})) headers[key] = value;
+        const response = await globalThis.fetchv2(String(input), headers, init.method || "GET", init.body ?? null, {maxBytesHint:524288});
+        if (response.status === 0 || response.bodyDropped) throw new TypeError("Source response unavailable");
+        return new Response(response.status === 204 || response.status === 205 || response.status === 304 || String(init.method || "GET").toUpperCase() === "HEAD" ? null : response.body, {
+            status: response.status, headers: response.headers
+        });
+    };
     """
 }

@@ -53,6 +53,10 @@ final class AppState: ObservableObject {
     @Published var importing = false
     @Published var downloading = false
     @Published var directDownloadID: UUID?
+    @Published private(set) var downloadQueue: [UUID] = []
+    @Published private(set) var downloadFailures: [UUID:String] = [:]
+    private var queueWorker: Task<Void,Never>?
+    private var transfer: Task<Void,Never>?
     @Published var active: MediaItem?
     private var pendingPlayback: MediaItem?
     private let defaults = UserDefaults.standard
@@ -69,8 +73,54 @@ final class AppState: ObservableObject {
         if let data = defaults.data(forKey: "watchedEpisodes"), let saved = try? JSONDecoder().decode(Set<LocalEpisodeKey>.self, from: data) { watchedEpisodes = saved }
         if let data = defaults.data(forKey: "repositories"), let saved = try? JSONDecoder().decode([SavedRepository].self, from: data) { repositories = saved }
         if let data = defaults.data(forKey: "media"), let saved = try? JSONDecoder().decode([MediaItem].self, from: data) { media = saved }
+        if let data = defaults.data(forKey: "downloadQueue"), let saved = try? JSONDecoder().decode([UUID].self, from: data) { downloadQueue = saved.filter { id in media.contains { $0.id == id } } }
+        if let data = defaults.data(forKey: "downloadFailures"), let saved = try? JSONDecoder().decode([UUID:String].self, from: data) { downloadFailures = saved }
+
     }
     func restoreDownloads() async { await hls.restore() }
+    private func persistQueue() {
+        defaults.set(try? JSONEncoder().encode(downloadQueue), forKey: "downloadQueue")
+        defaults.set(try? JSONEncoder().encode(downloadFailures), forKey: "downloadFailures")
+    }
+    func resumeQueue() {
+        guard queueWorker == nil, !downloadQueue.isEmpty else { return }
+        queueWorker = Task { @MainActor in
+            defer { queueWorker = nil }
+            while let id = downloadQueue.first, !Task.isCancelled {
+                guard let item = media.first(where: { $0.id == id }), offlineURL(for: item) == nil else {
+                    downloadQueue.removeAll { $0 == id }; persistQueue(); continue
+                }
+                let work = Task { @MainActor in await performDownload(item) }
+                transfer = work
+                await work.value
+                transfer = nil
+                downloadQueue.removeAll { $0 == id }; persistQueue()
+            }
+        }
+    }
+    func cancelDownload(_ id: UUID) {
+        downloadQueue.removeAll { $0 == id }; downloadFailures.removeValue(forKey: id)
+        if directDownloadID == id { transfer?.cancel() }
+        if hls.isDownloading(id) { hls.cancelOrDelete(id) }
+        persistQueue()
+    }
+    func enqueue(_ item: MediaItem) {
+        guard offlineURL(for: item) == nil, !downloadQueue.contains(item.id), !hls.isDownloading(item.id), item.url.scheme == "https" else { return }
+        guard ["mp4","mov","m4v","m3u8"].contains(item.url.pathExtension.lowercased()) else { downloadFailures[item.id] = "Unsupported offline media format."; persistQueue(); return }
+        downloadFailures.removeValue(forKey: item.id)
+        downloadQueue.append(item.id); persistQueue(); resumeQueue()
+    }
+    func saveEpisodeForDownload(_ url: URL, title: String, info: LocalEpisodeInfo, quality: String) {
+        if let index = media.firstIndex(where: { $0.episode?.key == info.key }) {
+            media[index].url = url; media[index].qualityLabel = quality; persist(); enqueue(media[index])
+        } else {
+            let item = MediaItem(title: title, url: url, episode: info, qualityLabel: quality)
+            media.append(item); persist(); enqueue(item)
+        }
+    }
+    func replacePlaybackURL(_ id: UUID, url: URL, quality: String) {
+        if let index = media.firstIndex(where: { $0.id == id }) { media[index].url = url; media[index].qualityLabel = quality; persist() }
+    }
     private func persist() {
         if let data = try? JSONEncoder().encode(watchlist) { defaults.set(data, forKey: "localWatchlist") }
         if let data = try? JSONEncoder().encode(watchedEpisodes) { defaults.set(data, forKey: "watchedEpisodes") }
@@ -192,7 +242,8 @@ final class AppState: ObservableObject {
             media.insert(item, at: 0); persist(); active = item
         } catch { self.error = error.localizedDescription }
     }
-    func download(_ item: MediaItem) async {
+    func download(_ item: MediaItem) async { enqueue(item) }
+    private func performDownload(_ item: MediaItem) async {
         guard offlineURL(for: item) == nil, item.url.scheme == "https" else { return }
         if item.url.pathExtension.lowercased() == "m3u8" { hls.start(item); return }
         guard !downloading else { return }
@@ -201,13 +252,14 @@ final class AppState: ObservableObject {
         downloading = true; directDownloadID = item.id; defer { downloading = false; directDownloadID = nil }
         do {
             let (temp, response) = try await URLSession.shared.download(from: item.url)
+            try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), http.url?.scheme == "https", let mime = http.mimeType, mime.hasPrefix("video/") || mime == "application/octet-stream" else { throw RepositoryError.invalidResponse }
             let filename = UUID().uuidString + "." + ext
             let destination = try offlineFolder().appendingPathComponent(filename)
             try fm.moveItem(at: temp, to: destination)
             if let index = media.firstIndex(where: { $0.id == item.id }) { media[index].localFilename = filename; persist() }
             else { try? fm.removeItem(at: destination) }
-        } catch { self.error = error.localizedDescription }
+        } catch { if !Task.isCancelled { downloadFailures[item.id] = "Download failed (\((error as NSError).code)). Retry from Downloads."; persistQueue() } }
     }
     func removeOfflineCopy(_ item: MediaItem) {
         guard item.url.scheme != "file" else { error = "This is an imported local file. Remove the media item instead."; return }
@@ -219,6 +271,7 @@ final class AppState: ObservableObject {
         if let index = media.firstIndex(where: { $0.id == item.id }) { media[index].localFilename = nil; persist() }
     }
     func delete(_ item: MediaItem) {
+        cancelDownload(item.id)
         hls.cancelOrDelete(item.id)
         if let local = offlineURL(for: item) { try? fm.removeItem(at: local) }
         media.removeAll { $0.id == item.id }; persist()
@@ -307,7 +360,7 @@ struct SourcesView: View {
                             if !packages.rememberedIDs.isEmpty {
                                 Button("Enable remembered sources (\(packages.rememberedIDs.count))") { packages.enableRemembered() }.buttonStyle(.borderedProminent)
                             }
-                            ForEach(packages.modules) { item in
+                            ForEach(packages.orderedModules) { item in
                                 GlassPanel {
                                     HStack {
                                         Image(systemName: "lock.doc").foregroundStyle(.cyan)
@@ -316,6 +369,7 @@ struct SourcesView: View {
                                             Text(item.manifest.moduleVersion + (packages.sessionGrants[item.id] == nil ? " · Saved, inactive" : " · Search enabled")).font(.caption).foregroundStyle(.secondary)
                                             if packages.rememberedIDs.contains(item.id) { Text("Permissions remembered").font(.caption2).foregroundStyle(.secondary) }
                                             NavigationLink("Review authorization") { ModuleAuthorizationView(item: item) }.font(.caption)
+                                            Button(packages.priorityID == item.id ? "Remove search priority" : "Prioritize in search") { packages.prioritize(item) }.font(.caption)
                                             if packages.sessionGrants[item.id] != nil {
                                                 Button("Disable combined search") { packages.deactivate(item) }.font(.caption)
                                             }
@@ -428,7 +482,7 @@ struct LibraryView: View {
         let filtered = state.media.filter { item in
             guard query.isEmpty || item.title.localizedCaseInsensitiveContains(query) else { return false }
             switch filter {
-            case "Offline": return state.offlineURL(for: item) != nil || state.hls.isDownloading(item.id) || state.hls.records[item.id]?.failure != nil || state.directDownloadID == item.id
+            case "Offline": return state.offlineURL(for: item) != nil || state.hls.isDownloading(item.id) || state.hls.records[item.id]?.failure != nil || state.directDownloadID == item.id || state.downloadQueue.contains(item.id) || state.downloadFailures[item.id] != nil
             case "Favorites": return item.favorite == true
             case "Watching": return (item.watchedFraction ?? 0) > 0 && (item.watchedFraction ?? 0) < 0.95
             case "Watched": return (item.watchedFraction ?? 0) >= 0.95
@@ -481,7 +535,7 @@ struct LibraryView: View {
                                                 state.setWatched(item, watched: (item.watchedFraction ?? 0) < 0.95)
                                             }
                                             if state.offlineURL(for: item) == nil && !state.hls.isDownloading(item.id) {
-                                                Button("Save offline") { Task { await state.download(item) } }.disabled(state.downloading)
+                                                Button("Save offline") { Task { await state.download(item) } }.disabled(state.downloadQueue.contains(item.id))
                                             }
                                             Button("Remove media", role: .destructive) { pendingDelete = item }
                                         } label: { Image(systemName: "ellipsis.circle") }
@@ -518,6 +572,7 @@ struct LibraryView: View {
 
 struct SettingsView: View {
     @AppStorage("autoNextEpisode") private var autoNext = true
+    @AppStorage("automaticStreamFallback") private var autoFallback = true
     @AppStorage("skipSeconds") private var skipSeconds = 10
     @AppStorage("preferredPlaybackSpeed") private var speed = 1.0
     @AppStorage("preferredSubtitles") private var subtitles = false
@@ -527,6 +582,7 @@ struct SettingsView: View {
                 Section("Playback") {
                     LabeledContent("Engine", value: "AVPlayer")
                     Toggle("Auto-play next episode", isOn: $autoNext)
+                    Toggle("Try alternate stream on failure", isOn: $autoFallback)
                     Picker("Skip interval", selection: $skipSeconds) {
                         ForEach([5,10,15,30], id: \.self) { Text("\($0) seconds").tag($0) }
                     }
@@ -537,7 +593,7 @@ struct SettingsView: View {
                 }
                 Section("Privacy") { Text("Watch progress, favorites and watchlists stay on this device. No account required.").font(.footnote) }
                 Section("About") {
-                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.13.0")
+                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.14.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")

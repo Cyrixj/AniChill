@@ -31,6 +31,7 @@ struct NetworkDemoView: View {
     @State private var busy = false
     @State private var searched = false
     @State private var failure: String?
+    @State private var batchMessage: String?
 
     private var sourceID: String { installed?.id ?? NetworkDemo.builtInSourceID }
     private var titleKey: LocalTitleKey? { selectedCard.map { LocalTitleKey(sourceID: sourceID, reference: $0.href) } }
@@ -80,7 +81,11 @@ struct NetworkDemoView: View {
             }
             if let details {
                 Section(details.title) {
+                    SourceArtworkView(address: details.banner ?? details.image ?? selectedCard?.image, grant: grant)
                     Text(details.description)
+                    if let genres = details.genres, !genres.isEmpty { Text(genres.prefix(8).joined(separator: " · ")).font(.caption).foregroundStyle(.cyan) }
+                    if let year = details.year { LabeledContent("Year", value: String(year)) }
+                    if let status = details.status { LabeledContent("Status", value: status) }
                     if let watchTitle {
                         Button { state.toggleWatchlist(watchTitle) } label: {
                             Label(state.watchlist.contains(where: { $0.key == watchTitle.key }) ? "Remove from watchlist" : "Add to watchlist", systemImage: "bookmark")
@@ -96,6 +101,8 @@ struct NetworkDemoView: View {
                 Section("Episodes") {
                     TextField("Find episode", text: $episodeFilter)
                     Toggle("Newest first", isOn: $reverseEpisodes)
+                    Button("Queue next 3 unwatched episodes") { Task { await queueBatch() } }.disabled(busy || episodes.isEmpty)
+                    if let batchMessage { Text(batchMessage).font(.caption).foregroundStyle(.secondary) }
                     ForEach(LocalWatch.sorted(episodes, descending: reverseEpisodes).filter { episodeFilter.isEmpty || $0.title.localizedCaseInsensitiveContains(episodeFilter) || String(format: "%g", $0.number).contains(episodeFilter) }) { episode in
                         HStack {
                             VStack(alignment: .leading) {
@@ -110,6 +117,8 @@ struct NetworkDemoView: View {
                                 Button("Dub") { Task { await play(episode, language: "dub") } }.buttonStyle(.bordered).disabled(busy)
                             }
                             Menu {
+                                if episode.subAvailable { Button("Download Sub") { Task { await queueBatch(only: episode, language: "sub") } } }
+                                if episode.dubAvailable { Button("Download Dub") { Task { await queueBatch(only: episode, language: "dub") } } }
                                 if let k = key(episode, episode.subAvailable ? "sub" : "dub") {
                                     Button(watched(episode) ? "Reset watched" : "Mark watched") {
                                         if watched(episode) { for lang in ["sub","dub"] { if let k = key(episode, lang) { state.markEpisode(k, watched: false) } } }
@@ -210,6 +219,34 @@ struct NetworkDemoView: View {
         defer { busy = false }
         do { try await open(selected, title: variantTitle, episode: variantEpisode, quality: choice.label) }
         catch { failure = SourceFailure.message(stage: "Media validation", error: error) }
+    }
+
+    private func queueBatch(only: ModuleEpisode? = nil, language: String? = nil) async {
+        guard !busy, let runtime else { return }
+        busy = true; batchMessage = nil
+        defer { busy = false }
+        let selected = only.map { [$0] } ?? Array(LocalWatch.sorted(episodes).filter { !watched($0) && ($0.subAvailable || $0.dubAvailable) }.prefix(3))
+        var saved = 0, failed = 0
+        for episode in selected {
+            if Task.isCancelled { break }
+            let lang = language ?? (preferredLanguage == "dub" && episode.dubAvailable ? "dub" : (episode.subAvailable ? "sub" : "dub"))
+            guard let key = key(episode, lang) else { failed += 1; continue }
+            do {
+                let stream = try await runtime.stream(episode.href, language: lang, fresh: true)
+                let allowed = stream.choices.filter { choice in
+                    guard let value = stream.selecting(choice) else { return false }
+                    return (grant == nil ? ModuleFetchBroker.approvedStream(value) : grant?.approvedStream(value)) != nil
+                }
+                guard let choice = allowed.first, let value = stream.selecting(choice) else { throw ModuleGrantError.unsupportedURL }
+                let url: URL
+                if let grant { url = try await grant.preparePlayback(value) }
+                else { guard let approved = ModuleFetchBroker.approvedStream(value) else { throw ModuleGrantError.unsupportedURL }; url = approved }
+                let info = LocalEpisodeInfo(key: key, seriesTitle: details?.title ?? selectedCard?.title ?? "Series", episodeTitle: episode.title, number: episode.number)
+                state.saveEpisodeForDownload(url, title: info.seriesTitle + " · " + episode.title, info: info, quality: choice.label)
+                saved += 1
+            } catch { failed += 1 }
+        }
+        batchMessage = "\(saved) prepared for offline saving · \(failed) unavailable. See Downloads."
     }
 
     private func play(_ episode: ModuleEpisode, language: String) async {

@@ -46,7 +46,7 @@ struct SourceHealthView: View {
 
     private func check() {
         guard !running else { return }
-        let items = packages.modules.filter { packages.sessionGrants[$0.id] != nil }
+        let items = packages.orderedModules.filter { packages.sessionGrants[$0.id] != nil }
         let grants = packages.sessionGrants
         running = true; batch = nil; checkedAt = nil
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)

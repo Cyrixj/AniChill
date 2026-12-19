@@ -153,3 +153,10 @@ Repository format reference: https://synthetiq.uk/modules/
 - Next episode resolves fresh from the same authorized source and keeps the current language; exact quality label is reused when available, otherwise the first approved option is used.
 - Home shelves, discovery grid, source filter, recent local searches and sorted library. Media tools remain available. No remote artwork is loaded from unreviewed modules.
 - Third-party runtime compatibility is still limited to supported contract packages and reviewed permissions; no claim that vendor-specific packages run universally.
+
+### 0.14.0 — Source and playback integration
+- Standard fetch and CommonJS-style exports through the existing reviewed bridge; no direct web requests, arbitrary credentials or redirects.
+- Session-only catalogue cache (two minutes), preferred source ordering, optional year/genre/status and explicitly approved static artwork.
+- Queue direct media downloads, hand HLS downloads to AVFoundation, retain pending work for explicit resume after relaunch, and resolve up to three unwatched episodes for offline saving.
+- Local SRT/WebVTT overlays with timing offset, and one authorized alternative-stream recovery attempt on playback failure.
+- Vendor-specific package compatibility is not established; all previous URL and runtime permissions remain.

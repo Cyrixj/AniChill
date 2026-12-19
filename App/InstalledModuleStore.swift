@@ -18,6 +18,30 @@ struct InstalledModule: Codable, Identifiable, Equatable {
 @MainActor
 final class InstalledModuleStore: ObservableObject {
     @Published private(set) var modules: [InstalledModule] = []
+    @Published private(set) var priorityID: String?
+    private struct CachedCards {
+        let grant: VerifiedModuleGrant
+        let date: Date
+        let cards: [ModuleCard]
+    }
+    private var catalogueCache: [String:CachedCards] = [:]
+    var orderedModules: [InstalledModule] {
+        guard let priorityID, let first = modules.first(where: { $0.id == priorityID }) else { return modules }
+        return [first] + modules.filter { $0.id != priorityID }
+    }
+    func prioritize(_ item: InstalledModule) {
+        priorityID = priorityID == item.id ? nil : item.id
+        defaults.set(priorityID, forKey: "prioritySource")
+    }
+    func cachedCards(_ query: String, grant: VerifiedModuleGrant) -> [ModuleCard]? {
+        let key = grant.payload.moduleId + "\n" + query
+        guard let entry = catalogueCache[key], entry.grant == grant, Date().timeIntervalSince(entry.date) < 120 else { return nil }
+        return entry.cards
+    }
+    func cacheCards(_ cards: [ModuleCard], query: String, grant: VerifiedModuleGrant) {
+        if catalogueCache.count >= 32 { catalogueCache.removeAll() }
+        catalogueCache[grant.payload.moduleId + "\n" + query] = CachedCards(grant: grant, date: Date(), cards: Array(cards.prefix(100)))
+    }
     @Published private(set) var rememberedIDs: Set<String> = []
     @Published private(set) var sessionGrants: [String: VerifiedModuleGrant] = [:]
     @Published private(set) var busy = false
@@ -32,6 +56,7 @@ final class InstalledModuleStore: ObservableObject {
     }
 
     init() {
+        priorityID = defaults.string(forKey: "prioritySource")
         do {
             let index = try directory().appendingPathComponent("index.json")
             if fm.fileExists(atPath: index.path) {

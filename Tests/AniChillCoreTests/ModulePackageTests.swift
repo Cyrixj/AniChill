@@ -80,4 +80,27 @@ final class ModulePackageTests: XCTestCase {
         let result = try await runtime.stream(episode.href, language: "sub")
         XCTAssertEqual(result.validatedURL?.absoluteString, "https://example.com/anichill-original-demo.mp4")
     }
+
+    @MainActor
+    func testCommonJSFetchAdapterWhenRequested() async throws {
+        guard ProcessInfo.processInfo.environment["ANICHILL_ASYNC_FIXTURE"] != nil else { throw XCTSkip("Live WebKit fixture not requested") }
+        let source = """
+        module.exports.searchResults = async () => {
+          const response = await fetch("\(NetworkDemo.catalog)", {headers: {Accept:"application/json"}, credentials:"omit"});
+          if (!response.ok) throw new Error("HTTP");
+          const rows = await response.json();
+          return rows.map(row => ({id:row.id,href:row.id,title:row.title}));
+        };
+        function extractDetails(ref) { return {id:ref,href:ref,title:"Motion",description:"Test",genres:["Animation"],year:2026}; }
+        exports.extractEpisodes = async () => [];
+        """
+        let item = try ModulePackageInspector.inspect(zip([("video/module.json", manifest), ("video/index.js", source)]))
+        let runtime = try IsolatedModulePreview(reviewedFixture: item, pinnedDigest: item.digest, broker: ModuleFetchBroker())
+        try await runtime.prepare()
+        let cards = try await runtime.search("motion")
+        XCTAssertEqual(cards.first?.id, "motion")
+        let details = try await runtime.details("motion")
+        XCTAssertEqual(details.genres, ["Animation"])
+        XCTAssertEqual(details.year, 2026)
+    }
 }

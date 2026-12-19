@@ -10,7 +10,7 @@ enum EpisodeContinuation {
         var title: String { info.seriesTitle + " · " + info.episodeTitle }
     }
 
-    static func resolve(after item: MediaItem, packages: InstalledModuleStore) async throws -> Result? {
+    static func resolve(after item: MediaItem, packages: InstalledModuleStore, retrySame: Bool = false, excludeURL: URL? = nil) async throws -> Result? {
         guard let info = item.episode else { return nil }
         let sourceID = info.key.title.sourceID
         let grant: VerifiedModuleGrant?
@@ -29,12 +29,19 @@ enum EpisodeContinuation {
         }
 
         try await engine.prepare()
-        let episodes = try await engine.episodes(info.key.title.reference)
-        guard let next = LocalWatch.nextAfter(episodes, current: info.key) else { return nil }
+        let nextRef: String
+        let nextTitle: String
+        let nextNumber: Double
+        if retrySame { nextRef = info.key.reference; nextTitle = info.episodeTitle; nextNumber = info.number }
+        else {
+            let episodes = try await engine.episodes(info.key.title.reference)
+            guard let next = LocalWatch.nextAfter(episodes, current: info.key) else { return nil }
+            nextRef = next.href; nextTitle = next.title; nextNumber = next.number
+        }
         try Task.checkCancellation()
-        let stream = try await engine.stream(next.href, language: info.key.language, fresh: true)
+        let stream = try await engine.stream(nextRef, language: info.key.language, fresh: true)
         let choices = stream.choices.filter {
-            guard let selected = stream.selecting($0) else { return false }
+            guard let selected = stream.selecting($0), selected.validatedURL != excludeURL else { return false }
             return (grant == nil ? ModuleFetchBroker.approvedStream(selected) : grant?.approvedStream(selected)) != nil
         }
         guard let choice = LocalWatch.preferredChoice(choices, label: item.qualityLabel), let selected = stream.selecting(choice) else {
@@ -50,7 +57,7 @@ enum EpisodeContinuation {
             url = approved
         }
         try Task.checkCancellation()
-        let key = LocalEpisodeKey(title: info.key.title, reference: next.href, language: info.key.language)
-        return Result(url: url, info: .init(key: key, seriesTitle: info.seriesTitle, episodeTitle: next.title, number: next.number), quality: choice.label)
+        let key = LocalEpisodeKey(title: info.key.title, reference: nextRef, language: info.key.language)
+        return Result(url: url, info: .init(key: key, seriesTitle: info.seriesTitle, episodeTitle: nextTitle, number: nextNumber), quality: choice.label)
     }
 }

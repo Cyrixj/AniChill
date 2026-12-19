@@ -27,7 +27,7 @@ public struct SourceCompatibility: Equatable, Sendable {
         var notes = names.filter { !package.script.contains($0) }.map { "Handler name not visible: \($0)" }
         if package.script.contains("fetchv2") { notes.append("Uses fetchv2; requests require approved URLs or routes, with JSON POST only when explicitly approved") }
         if package.script.contains("XMLHttpRequest") || package.script.contains("fetch(") || package.script.contains("WebSocket") {
-            notes.append("Direct web requests are blocked; use the permitted request bridge")
+            notes.append("Standard fetch uses the approved bridge; direct XHR and WebSockets are blocked")
         }
         if notes.isEmpty { notes.append("No obvious entry-text incompatibilities; execution still unverified") }
         return notes

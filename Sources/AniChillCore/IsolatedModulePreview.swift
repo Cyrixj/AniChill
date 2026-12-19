@@ -88,13 +88,27 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     private func invoke<T: Decodable>(_ handler: String, arguments: [Any]) async throws -> T {
         guard let view = webView, pending == nil, navigation == nil else { throw ModuleRuntimeError.unavailable }
         broker?.clearIssue()
-        let script = (broker == nil ? "" : ModuleFetchBroker.shim + "\n") + source + """
+        let script = (broker == nil ? "" : ModuleFetchBroker.shim + "\n") + """
+        const __aniModule = {exports:{}};
+        return await (async function(module, exports) {
+        """ + "\n" + source + """
 
-        ;if (typeof globalThis[handler] !== "function") throw new Error("Missing handler");
-        const result = await globalThis[handler](...inputs);
+        ;const declared = {
+            searchResults: typeof searchResults === "function" ? searchResults : null,
+            extractDetails: typeof extractDetails === "function" ? extractDetails : null,
+            extractEpisodes: typeof extractEpisodes === "function" ? extractEpisodes : null,
+            extractStreamUrl: typeof extractStreamUrl === "function" ? extractStreamUrl : null,
+            discoveryHome: typeof discoveryHome === "function" ? discoveryHome : null,
+            discoveryFeed: typeof discoveryFeed === "function" ? discoveryFeed : null
+        };
+        const exported = __aniModule.exports && __aniModule.exports[handler];
+        const target = typeof exported === "function" ? exported : (declared[handler] || globalThis[handler]);
+        if (typeof target !== "function") throw new Error("Missing handler");
+        const result = await target(...inputs);
         const serialized = JSON.stringify(result);
         if (typeof serialized !== "string" || serialized.length > 131072) throw new Error("Invalid result");
         return serialized;
+        })(__aniModule, __aniModule.exports);
         """
         let json: String = try await withCheckedThrowingContinuation { continuation in
             pending = continuation

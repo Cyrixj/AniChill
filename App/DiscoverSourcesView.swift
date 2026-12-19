@@ -9,7 +9,7 @@ struct DiscoverSourcesView: View {
     @State private var busy = false
     @State private var task: Task<Void, Never>?
     @State private var current = ""
-    private var active: [InstalledModule] { packages.modules.filter { packages.sessionGrants[$0.id] != nil } }
+    private var active: [InstalledModule] { packages.orderedModules.filter { packages.sessionGrants[$0.id] != nil } }
 
     @State private var selectedSource: String?
     private let columns = [GridItem(.adaptive(minimum: 145), spacing: 12)]
@@ -57,7 +57,7 @@ struct DiscoverSourcesView: View {
                                             VStack(alignment: .leading, spacing: 6) {
                                                 NavigationLink {
                                                     NetworkDemoView(installed: item, grant: grant, initialCard: result.card)
-                                                } label: { CinemaTitleTile(title: result.card.title, subtitle: item.manifest.name, symbol: "film") }.buttonStyle(.plain)
+                                                } label: { VStack(spacing: 5) { SourceArtworkView(address: result.card.image, grant: grant); CinemaTitleTile(title: result.card.title, subtitle: item.manifest.name, symbol: "film") } }.buttonStyle(.plain)
                                                 Button { state.toggleWatchlist(saved) } label: {
                                                     Label(state.watchlist.contains(where: { $0.key == saved.key }) ? "Saved" : "Save", systemImage: state.watchlist.contains(where: { $0.key == saved.key }) ? "bookmark.fill" : "bookmark")
                                                         .font(.caption)
@@ -72,14 +72,14 @@ struct DiscoverSourcesView: View {
                 }.padding(20).frame(maxWidth: 820)
             }.refreshable { refresh() }
         }.navigationTitle("Discover")
-            .task { if batch == nil { refresh() } }
+            .task { if batch == nil { refresh(useCache: true) } }
             .onChange(of: active.map(\.id)) { _, _ in
                 selectedSource = nil; batch = nil
                 if busy { task?.cancel() } else { refresh() }
             }
             .onDisappear { task?.cancel() }
     }
-    private func refresh() {
+    private func refresh(useCache: Bool = false) {
         guard !busy, !active.isEmpty else { return }
         let items = active
         let grants = packages.sessionGrants
@@ -89,10 +89,12 @@ struct DiscoverSourcesView: View {
             let result = await UnifiedSourceSearch.run(query: "", sourceIDs: items.map(\.id), allowEmpty: true) { id, _ in
                 guard let item = items.first(where: { $0.id == id }), let grant = grants[id], packages.sessionGrants[id] == grant else { throw ModuleGrantError.invalid }
                 current = item.manifest.name
+                if useCache, let cached = packages.cachedCards("", grant: grant) { return cached }
                 let engine = try IsolatedModulePreview(authorizedPackage: packages.load(item), grant: grant)
                 try await engine.prepare()
-                if engine.supportsDiscovery { return try await engine.discoveryHome().sections.flatMap(\.items) }
-                return try await engine.search("")
+                let cards: [ModuleCard]
+                if engine.supportsDiscovery { cards = try await engine.discoveryHome().sections.flatMap(\.items) } else { cards = try await engine.search("") }
+                packages.cacheCards(cards, query: "", grant: grant); return cards
             }
             if !Task.isCancelled { batch = result }
         }

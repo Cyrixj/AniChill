@@ -13,7 +13,7 @@ struct UnifiedSearchView: View {
     @AppStorage("recentSourceSearches") private var recentJSON = Data()
     private var recent: [String] { (try? JSONDecoder().decode([String].self, from: recentJSON)) ?? [] }
     private var active: [InstalledModule] {
-        packages.modules.filter { packages.sessionGrants[$0.id] != nil }
+        packages.orderedModules.filter { packages.sessionGrants[$0.id] != nil }
     }
     var body: some View {
         NavigationStack {
@@ -86,9 +86,10 @@ struct UnifiedSearchView: View {
                 guard let item = items.first(where: { $0.id == id }), let grant = grants[id],
                       packages.sessionGrants[id] == grant else { throw ModuleGrantError.invalid }
                 currentSource = item.manifest.name
+                if let cached = packages.cachedCards(term, grant: grant) { return cached }
                 let engine = try IsolatedModulePreview(authorizedPackage: packages.load(item), grant: grant)
                 try await engine.prepare()
-                do { return try await engine.search(term) }
+                do { let cards = try await engine.search(term); packages.cacheCards(cards, query: term, grant: grant); return cards }
                 catch { throw ModuleRuntimeError.rejected(SourceFailure.message(stage: "Module search", error: error, transport: engine.transportIssue)) }
             }
             if !Task.isCancelled { batch = result }

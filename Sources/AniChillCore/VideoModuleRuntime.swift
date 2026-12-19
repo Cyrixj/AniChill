@@ -24,6 +24,11 @@ public struct ModuleDetails: Codable, Equatable {
     public let href: String
     public let title: String
     public let description: String
+    public var image: String? = nil
+    public var banner: String? = nil
+    public var genres: [String]? = nil
+    public var year: Int? = nil
+    public var status: String? = nil
 }
 public struct ModuleEpisode: Codable, Identifiable, Equatable {
     public let number: Double
