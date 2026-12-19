@@ -25,7 +25,7 @@ public struct SourceCompatibility: Equatable, Sendable {
     public static func entryHints(_ package: InspectedModulePackage) -> [String] {
         let names = ModuleManifest.videoHandlers + (package.manifest.supportsDiscovery ? ["discoveryHome","discoveryFeed"] : [])
         var notes = names.filter { !package.script.contains($0) }.map { "Handler name not visible: \($0)" }
-        if package.script.contains("fetchv2") { notes.append("Uses fetchv2; exact approved GET/HEAD URLs only") }
+        if package.script.contains("fetchv2") { notes.append("Uses fetchv2; requests require approved URLs or routes, with JSON POST only when explicitly approved") }
         if package.script.contains("XMLHttpRequest") || package.script.contains("fetch(") || package.script.contains("WebSocket") {
             notes.append("Direct web requests are blocked; use the permitted request bridge")
         }

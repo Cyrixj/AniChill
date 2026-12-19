@@ -1,11 +1,13 @@
 import SwiftUI
 import AVKit
+import Combine
 
 @MainActor
 struct PlaybackView: View {
     let item: MediaItem
     let playbackURL: URL
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var packages: InstalledModuleStore
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
     @State private var audio: AVMediaSelectionGroup?
@@ -22,6 +24,15 @@ struct PlaybackView: View {
     @State private var position: Double = 0
     @State private var duration: Double = 0
     @State private var bitrate: Double?
+    @State private var advancing = false
+    @State private var nextFailure: String?
+    @State private var nextTask: Task<Void,Never>?
+    @State private var ended = false
+    @State private var showControls = true
+    @AppStorage("autoNextEpisode") private var autoNext = true
+    @AppStorage("skipSeconds") private var skipSeconds = 10
+    @AppStorage("preferredAudioTrack") private var audioName = ""
+    @AppStorage("preferredSubtitleTrack") private var subtitleName = ""
     @AppStorage("preferredPeakBitRate") private var peakBitRate: Double = 0
     @AppStorage("preferredSubtitles") private var preferSubtitles = false
     private let qualityOptions: [Double] = [0, 1_000_000, 2_500_000, 5_000_000, 10_000_000]
@@ -29,12 +40,17 @@ struct PlaybackView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(item.title).font(.headline).lineLimit(1)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title).font(.headline).lineLimit(2)
+                    if let e = item.episode { Text("Episode \(e.number, specifier: "%g") · \(e.key.language.uppercased())").font(.caption).foregroundStyle(.secondary) }
+                }
                 Spacer()
+                Button { showControls.toggle() } label: { Image(systemName: showControls ? "chevron.down.circle" : "chevron.up.circle") }.accessibilityLabel(showControls ? "Hide player controls" : "Show player controls")
                 Button("Done") { dismiss() }
             }.padding()
             if let player { VideoPlayer(player: player).frame(maxWidth: .infinity, maxHeight: .infinity) }
             else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            if showControls || failure != nil || nextFailure != nil {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label(status, systemImage: failure == nil ? "waveform" : "exclamationmark.triangle")
@@ -52,23 +68,44 @@ struct PlaybackView: View {
                         else { seek(scrubPosition); scrubbing = false }
                     }).tint(.cyan).accessibilityLabel("Seek video")
                     HStack {
-                        Button { seek(position - 10) } label: { Image(systemName: "gobackward.10") }
+                        Button { seek(position - Double(skipSeconds)) } label: { Label("\(skipSeconds)s", systemImage: "gobackward") }
                         Spacer()
                         Text("\(time(scrubbing ? scrubPosition : position)) / \(time(duration))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         Spacer()
-                        Button { seek(position + 10) } label: { Image(systemName: "goforward.10") }
+                        Button { seek(position + Double(skipSeconds)) } label: { Label("\(skipSeconds)s", systemImage: "goforward") }
                     }.buttonStyle(.bordered)
                     if position / duration >= 0.95, item.episode != nil {
                         Button("Done watching") { save(); dismiss() }.buttonStyle(.borderedProminent)
                     }
                 }
+                if item.episode != nil {
+                    HStack {
+                        Button { advance() } label: {
+                            if advancing { ProgressView() } else { Label("Next episode", systemImage: "forward.end.fill") }
+                        }.buttonStyle(.borderedProminent).disabled(advancing)
+                        Toggle("Auto-next", isOn: $autoNext).font(.caption).toggleStyle(.switch)
+                    }
+                    if let nextFailure { Text(nextFailure).font(.caption).foregroundStyle(.orange) }
+                }
+                HStack {
+                    Button { seek(0); player?.play() } label: { Label("Restart", systemImage: "arrow.counterclockwise") }
+                        .disabled(duration <= 0 || advancing)
+                    Spacer()
+                    Button { state.toggleFavorite(item) } label: {
+                        Label("Favorite", systemImage: state.media.first(where: { $0.id == item.id })?.favorite == true ? "heart.fill" : "heart")
+                    }
+                    if state.offlineURL(for: item) == nil && item.url.scheme == "https" {
+                        Button { Task { await state.download(item) } } label: { Image(systemName: "arrow.down.circle") }
+                            .disabled(state.downloading || state.hls.isDownloading(item.id)).accessibilityLabel("Save offline")
+                    }
+                }.font(.subheadline).buttonStyle(.bordered)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
                         if let audio {
                             Menu {
                                 ForEach(Array(audio.options.enumerated()), id: \.offset) { _, option in
                                     Button {
-                                        player?.currentItem?.select(option, in: audio); selectedAudio = option.displayName
+                                        player?.currentItem?.select(option, in: audio); selectedAudio = option.displayName; audioName = option.displayName
                                     } label: {
                                         if selectedAudio == option.displayName { Label(option.displayName, systemImage: "checkmark") }
                                         else { Text(option.displayName) }
@@ -79,11 +116,11 @@ struct PlaybackView: View {
                         if let subtitles {
                             Menu {
                                 if subtitles.allowsEmptySelection {
-                                    Button("Off") { player?.currentItem?.select(nil, in: subtitles); selectedSubtitle = "Off" }
+                                    Button("Off") { player?.currentItem?.select(nil, in: subtitles); selectedSubtitle = "Off"; subtitleName = ""; preferSubtitles = false }
                                 }
                                 ForEach(Array(subtitles.options.enumerated()), id: \.offset) { _, option in
                                     Button {
-                                        player?.currentItem?.select(option, in: subtitles); selectedSubtitle = option.displayName
+                                        player?.currentItem?.select(option, in: subtitles); selectedSubtitle = option.displayName; subtitleName = option.displayName; preferSubtitles = true
                                     } label: {
                                         if selectedSubtitle == option.displayName { Label(option.displayName, systemImage: "checkmark") }
                                         else { Text(option.displayName) }
@@ -120,19 +157,46 @@ struct PlaybackView: View {
                     }.buttonStyle(.bordered)
                 }
             }.padding(16)
+            }
         }.background(.black)
             .task(id: attempt) { await run() }
+            .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
+                guard let finished = note.object as? AVPlayerItem, finished === player?.currentItem, !ended else { return }
+                ended = true
+                if duration > 0 { position = duration; save() }
+                if autoNext && item.episode != nil { advance() }
+            }
             .onDisappear {
+                nextTask?.cancel()
                 save()
                 player?.pause()
                 player = nil
             }
     }
 
+    private func advance() {
+        guard !advancing, item.episode != nil else { return }
+        advancing = true; nextFailure = nil
+        nextTask = Task { @MainActor in
+            defer { advancing = false }
+            do {
+                guard let next = try await EpisodeContinuation.resolve(after: item, packages: packages) else {
+                    nextFailure = "No later episode is available in this language."
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                save(); player?.pause()
+                state.addMedia(next.url.absoluteString, title: next.title, episode: next.info, qualityLabel: next.quality, afterDismissal: true)
+                dismiss()
+            } catch {
+                if !Task.isCancelled { nextFailure = error.localizedDescription }
+            }
+        }
+    }
     private func seek(_ target: Double) {
         guard target.isFinite, duration > 0 else { return }
         let value = max(0,min(duration,target))
-        position = value; player?.seek(to: CMTime(seconds: value, preferredTimescale: 600))
+        if value < duration - 1 { ended = false }; position = value; player?.seek(to: CMTime(seconds: value, preferredTimescale: 600))
     }
     private func quality(_ rate: Double) -> String { rate == 0 ? "Auto" : String(format: "%g Mb/s cap", rate / 1_000_000) }
 
@@ -178,9 +242,13 @@ struct PlaybackView: View {
                 let s = try? await asset.loadMediaSelectionGroup(for: .legible)
                 guard !Task.isCancelled, player === instance else { return }
                 audio = a; subtitles = s
-                if let a { selectedAudio = media.currentMediaSelection.selectedMediaOption(in: a)?.displayName ?? "" }
+                if let a {
+                    if let option = a.options.first(where: { $0.displayName == audioName }) { media.select(option, in: a) }
+                    selectedAudio = media.currentMediaSelection.selectedMediaOption(in: a)?.displayName ?? ""
+                }
                 if let s {
-                    if preferSubtitles, let option = s.defaultOption ?? s.options.first { media.select(option, in: s) }
+                    if preferSubtitles, let option = s.options.first(where: { $0.displayName == subtitleName }) ?? s.defaultOption ?? s.options.first { media.select(option, in: s) }
+                    else if !preferSubtitles && s.allowsEmptySelection { media.select(nil, in: s) }
                     selectedSubtitle = media.currentMediaSelection.selectedMediaOption(in: s)?.displayName ?? "Off"
                 }
             }

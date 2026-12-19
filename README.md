@@ -147,3 +147,9 @@ Repository format reference: https://synthetiq.uk/modules/
 - Original Dynamic Demo fixture uses changing query strings and quality alternatives. JSON POST authorization is unit/policy tested, not tested against a real third-party POST API.
 - Global source discovery page, source-level watchlist saves, bundled demo installation, dedicated downloads center with history-preserving removal, and player seek bar, ±10-second jumps and remembered playback speed.
 - Synthetiq's catalogue exposes video module metadata and vendor-specific compatibility flags. No proprietary module execution or vendor signature verification is claimed.
+
+### 0.13.0 — Cinematic library and episode continuation
+- Full-screen player, configurable skip interval, local audio/subtitle preferences and explicit next-episode action, with optional autoplay only on actual player completion.
+- Next episode resolves fresh from the same authorized source and keeps the current language; exact quality label is reused when available, otherwise the first approved option is used.
+- Home shelves, discovery grid, source filter, recent local searches and sorted library. Media tools remain available. No remote artwork is loaded from unreviewed modules.
+- Third-party runtime compatibility is still limited to supported contract packages and reviewed permissions; no claim that vendor-specific packages run universally.

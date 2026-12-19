@@ -35,6 +35,7 @@ struct MediaItem: Codable, Identifiable, Hashable {
     var manuallyCompleted: Bool?
     var episode: LocalEpisodeInfo?
     var lastOpened: Date?
+    var qualityLabel: String?
 
     var watchedFraction: Double? {
         if manuallyCompleted == true { return 1 }
@@ -53,6 +54,7 @@ final class AppState: ObservableObject {
     @Published var downloading = false
     @Published var directDownloadID: UUID?
     @Published var active: MediaItem?
+    private var pendingPlayback: MediaItem?
     private let defaults = UserDefaults.standard
     private let fm = FileManager.default
     let hls = OfflineHLSStore.shared
@@ -104,7 +106,7 @@ final class AppState: ObservableObject {
     func removeRepository(_ repo: SavedRepository) {
         repositories.removeAll { $0.id == repo.id }; persist()
     }
-    func addMedia(_ input: String, title: String, episode: LocalEpisodeInfo? = nil) {
+    func addMedia(_ input: String, title: String, episode: LocalEpisodeInfo? = nil, qualityLabel: String? = nil, afterDismissal: Bool = false) {
         guard let url = RepositoryParser.httpsURL(input.trimmingCharacters(in: .whitespacesAndNewlines)) else { error = "Enter an HTTPS media URL."; return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let existing = media.firstIndex { item in
@@ -114,11 +116,17 @@ final class AppState: ObservableObject {
         if let existing {
             var item = media.remove(at: existing)
             item.url = url; item.lastOpened = Date()
-            if let episode { item.episode = episode; item.title = name }
-            media.insert(item, at: 0); persist(); active = item; return
+            if let episode { item.episode = episode; item.title = name; item.qualityLabel = qualityLabel }
+            media.insert(item, at: 0); persist(); present(item, afterDismissal: afterDismissal); return
         }
-        let item = MediaItem(title: name.isEmpty ? (url.deletingPathExtension().lastPathComponent.isEmpty ? "Media" : url.deletingPathExtension().lastPathComponent) : name, url: url, episode: episode, lastOpened: Date())
-        media.insert(item, at: 0); persist(); active = item
+        let item = MediaItem(title: name.isEmpty ? (url.deletingPathExtension().lastPathComponent.isEmpty ? "Media" : url.deletingPathExtension().lastPathComponent) : name, url: url, episode: episode, lastOpened: Date(), qualityLabel: qualityLabel)
+        media.insert(item, at: 0); persist(); present(item, afterDismissal: afterDismissal)
+    }
+    private func present(_ item: MediaItem, afterDismissal: Bool) {
+        if afterDismissal { pendingPlayback = item } else { active = item }
+    }
+    func playbackDismissed() {
+        if let next = pendingPlayback { pendingPlayback = nil; active = next }
     }
     func open(_ item: MediaItem) {
         guard let index = media.firstIndex(where: { $0.id == item.id }) else { return }
@@ -217,7 +225,7 @@ final class AppState: ObservableObject {
     }
 }
 
-private struct GlassPanel<Content: View>: View {
+struct GlassPanel<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
         content.padding(18)
@@ -227,7 +235,7 @@ private struct GlassPanel<Content: View>: View {
     }
 }
 
-private struct CinemaBackground: View {
+struct CinemaBackground: View {
     var body: some View {
         ZStack {
             Color(red: 0.035, green: 0.043, blue: 0.075)
@@ -240,108 +248,19 @@ struct RootView: View {
     @EnvironmentObject private var state: AppState
     var body: some View {
         TabView {
-            HomeView().tabItem { Label("Home", systemImage: "house.fill") }
+            CinemaHomeView().tabItem { Label("Home", systemImage: "house.fill") }
             UnifiedSearchView().tabItem { Label("Search", systemImage: "magnifyingglass") }
             SourcesView().tabItem { Label("Sources", systemImage: "square.stack.3d.up") }
             LibraryView().tabItem { Label("Library", systemImage: "rectangle.stack") }
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .tint(.cyan)
-        .sheet(item: $state.active) { item in
+        .fullScreenCover(item: $state.active, onDismiss: { state.playbackDismissed() }) { item in
             PlaybackView(item: item, playbackURL: state.offlineURL(for: item) ?? item.url).environmentObject(state)
         }
         .alert("AniChill", isPresented: Binding(get: { state.error != nil }, set: { if !$0 { state.error = nil } })) {
             Button("OK", role: .cancel) { state.error = nil }
         } message: { Text(state.error ?? "") }
-    }
-}
-
-struct HomeView: View {
-    @EnvironmentObject private var state: AppState
-    @State private var address = ""
-    @State private var title = ""
-    @State private var showingFiles = false
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                CinemaBackground()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        HStack {
-                            Image(systemName: "play.circle.fill").font(.system(size: 34)).foregroundStyle(.cyan)
-                            Text("AniChill").font(.system(size: 34, weight: .bold, design: .rounded))
-                        }
-                        if let recent = state.media.first(where: { ($0.watchedFraction ?? 0) > 0.01 && ($0.watchedFraction ?? 1) < 0.95 }) {
-                            Button { state.open(recent) } label: {
-                                GlassPanel {
-                                    VStack(alignment: .leading, spacing: 12) {
-                                        Label("Continue watching", systemImage: "play.circle.fill").font(.headline).foregroundStyle(.cyan)
-                                        Text(recent.title).font(.title2.bold()).foregroundStyle(.primary)
-                                        ProgressView(value: recent.watchedFraction ?? 0).tint(.cyan)
-                                    }
-                                }
-                            }.buttonStyle(.plain)
-                        }
-                        GlassPanel {
-                            VStack(alignment: .leading, spacing: 14) {
-                                NavigationLink { DiscoverSourcesView() } label: { Label("Discover installed sources", systemImage: "sparkle.magnifyingglass").font(.headline) }
-                                NavigationLink { LocalWatchlistView() } label: { Label("Watchlist", systemImage: "bookmark").font(.headline) }
-                                NavigationLink { DownloadsView() } label: { Label("Downloads", systemImage: "arrow.down.circle").font(.headline) }
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Discover AniChill").font(.title2.bold())
-                            NavigationLink { DemoModuleView() } label: {
-                                ZStack(alignment: .bottomLeading) {
-                                    Image("anichill-motion").resizable().scaledToFill()
-                                        .frame(height: 190).clipped()
-                                    LinearGradient(colors: [.clear, .black.opacity(0.9)], startPoint: .center, endPoint: .bottom)
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Text("Motion demo").font(.title2.bold())
-                                        Label("Play original preview", systemImage: "play.circle.fill").font(.subheadline.bold())
-                                    }.padding(18).foregroundStyle(.white)
-                                }.clipShape(RoundedRectangle(cornerRadius: 24))
-                            }.buttonStyle(.plain)
-                            Button {
-                                state.addMedia(HLSFixture.previewURL, title: "HLS motion preview")
-                            } label: {
-                                GlassPanel { Label("Play HLS test stream", systemImage: "waveform.path").font(.headline) }
-                            }.buttonStyle(.plain)
-                        }
-                        GlassPanel {
-                            VStack(alignment: .leading, spacing: 14) {
-                                Label("Open media", systemImage: "play.rectangle").font(.title2.bold())
-                                TextField("Title (optional)", text: $title).textFieldStyle(.roundedBorder)
-                                TextField("https://…", text: $address).textFieldStyle(.roundedBorder).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                                Button { state.addMedia(address, title: title) } label: {
-                                    Label("Play link", systemImage: "play.fill").frame(maxWidth: .infinity)
-                                }.buttonStyle(.borderedProminent).disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                Button { showingFiles = true } label: { Label("Open local video", systemImage: "folder") }.buttonStyle(.bordered)
-                            }
-                        }
-                        if !state.media.isEmpty {
-                            Text("Recent media").font(.title2.bold())
-                            ForEach(state.media.prefix(5)) { item in
-                                Button { state.open(item) } label: {
-                                    GlassPanel {
-                                        HStack {
-                                            Image(systemName: "play.circle").font(.title2).foregroundStyle(.cyan)
-                                            Text(item.title).foregroundStyle(.primary).lineLimit(2)
-                                            Spacer()
-                                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                    }.padding(22).frame(maxWidth: 760)
-                }
-            }
-            .toolbar(.hidden, for: .navigationBar)
-            .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.movie]) { result in
-                switch result { case .success(let url): state.importLocal(url); case .failure(let error): state.error = error.localizedDescription }
-            }
-        }
     }
 }
 
@@ -375,12 +294,16 @@ struct SourcesView: View {
                                 } label: {
                                     HStack { if state.importing { ProgressView() }; Text("Import catalogue") }.frame(maxWidth: .infinity)
                                 }.buttonStyle(.borderedProminent).disabled(state.importing || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                Text("Inspect and save video modules. Open a saved module to review code and permissions or a signed publisher authorization.").font(.footnote).foregroundStyle(.secondary)
+                                Text("Inspect and enable compatible video modules.").font(.footnote).foregroundStyle(.secondary)
                                 Button { showingZIP = true } label: { Label("Import module ZIP", systemImage: "doc.zipper") }.buttonStyle(.bordered).disabled(packages.busy)
                             }
                         }
                         if !packages.modules.isEmpty {
-                            Text("Installed modules").font(.title2.bold())
+                            HStack {
+                                Text("Installed modules").font(.title2.bold())
+                                Spacer()
+                                NavigationLink("Health") { SourceHealthView() }.font(.subheadline)
+                            }
                             if !packages.rememberedIDs.isEmpty {
                                 Button("Enable remembered sources (\(packages.rememberedIDs.count))") { packages.enableRemembered() }.buttonStyle(.borderedProminent)
                             }
@@ -500,17 +423,21 @@ struct LibraryView: View {
     @State private var filter = "All"
     @State private var query = ""
     @State private var pendingDelete: MediaItem?
+    @State private var sort = "Recent"
     private var shown: [MediaItem] {
-        state.media.filter { item in
+        let filtered = state.media.filter { item in
             guard query.isEmpty || item.title.localizedCaseInsensitiveContains(query) else { return false }
             switch filter {
-            case "Offline": return state.offlineURL(for: item) != nil || state.hls.isDownloading(item.id) || state.hls.records[item.id]?.failure != nil
+            case "Offline": return state.offlineURL(for: item) != nil || state.hls.isDownloading(item.id) || state.hls.records[item.id]?.failure != nil || state.directDownloadID == item.id
             case "Favorites": return item.favorite == true
             case "Watching": return (item.watchedFraction ?? 0) > 0 && (item.watchedFraction ?? 0) < 0.95
             case "Watched": return (item.watchedFraction ?? 0) >= 0.95
             default: return true
             }
         }
+        if sort == "Title" { return filtered.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }
+        if sort == "Progress" { return filtered.sorted { ($0.watchedFraction ?? 0) > ($1.watchedFraction ?? 0) } }
+        return filtered
     }
     var body: some View {
         NavigationStack {
@@ -579,6 +506,7 @@ struct LibraryView: View {
                     }.padding(20).frame(maxWidth: 800)
                 }
             }.navigationTitle("Library")
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Menu { Picker("Sort", selection: $sort) { ForEach(["Recent","Title","Progress"], id: \.self) { Text($0) } } } label: { Image(systemName: "arrow.up.arrow.down") }.accessibilityLabel("Sort library") } }
                 .searchable(text: $query, prompt: "Find saved media")
                 .alert("Remove media?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
                     Button("Remove", role: .destructive) { if let item = pendingDelete { state.delete(item) }; pendingDelete = nil }
@@ -589,16 +517,27 @@ struct LibraryView: View {
 }
 
 struct SettingsView: View {
+    @AppStorage("autoNextEpisode") private var autoNext = true
+    @AppStorage("skipSeconds") private var skipSeconds = 10
+    @AppStorage("preferredPlaybackSpeed") private var speed = 1.0
+    @AppStorage("preferredSubtitles") private var subtitles = false
     var body: some View {
         NavigationStack {
             List {
                 Section("Playback") {
                     LabeledContent("Engine", value: "AVPlayer")
-                    LabeledContent("MPV integration", value: "Planned")
+                    Toggle("Auto-play next episode", isOn: $autoNext)
+                    Picker("Skip interval", selection: $skipSeconds) {
+                        ForEach([5,10,15,30], id: \.self) { Text("\($0) seconds").tag($0) }
+                    }
+                    Picker("Default speed", selection: $speed) {
+                        ForEach([0.5,0.75,1,1.25,1.5,2], id: \.self) { Text(String(format: "%gx", $0)).tag($0) }
+                    }
+                    Toggle("Prefer subtitles", isOn: $subtitles)
                 }
                 Section("Privacy") { Text("Watch progress, favorites and watchlists stay on this device. No account required.").font(.footnote) }
                 Section("About") {
-                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.12.0")
+                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.13.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")

@@ -21,6 +21,7 @@ struct NetworkDemoView: View {
     @State private var variantEpisode: LocalEpisodeInfo?
     @State private var selectedCard: ModuleCard?
     @State private var reverseEpisodes = false
+    @AppStorage("preferredEpisodeLanguage") private var preferredLanguage = "sub"
     @State private var episodeFilter = ""
     @State private var feedPages: [String: Int] = [:]
     @State private var completedFeeds: Set<String> = []
@@ -86,7 +87,7 @@ struct NetworkDemoView: View {
                         }
                         let watchedRefs = Set(episodes.filter { watched($0) }.map(\.href))
                         if let next = LocalWatch.next(episodes, watched: watchedRefs) {
-                            Button { Task { await play(next, language: next.subAvailable ? "sub" : "dub") } } label: {
+                            Button { Task { await play(next, language: preferredLanguage == "dub" && next.dubAvailable ? "dub" : (next.subAvailable ? "sub" : "dub")) } } label: {
                                 Label("Continue · Episode \(next.number, specifier: "%g")", systemImage: "play.fill")
                             }.disabled(busy)
                         }
@@ -193,27 +194,27 @@ struct NetworkDemoView: View {
         } catch { failure = SourceFailure.message(stage: "Load more", error: error, transport: runtime.transportIssue) }
     }
 
-    private func open(_ stream: ModuleStream, title: String, episode: LocalEpisodeInfo?) async throws {
+    private func open(_ stream: ModuleStream, title: String, episode: LocalEpisodeInfo?, quality: String) async throws {
         let url: URL
         if let grant { url = try await grant.preparePlayback(stream) }
         else {
             guard let approved = ModuleFetchBroker.approvedStream(stream) else { throw ModuleGrantError.unsupportedURL }
             url = approved
         }
-        state.addMedia(url.absoluteString, title: title, episode: episode)
+        state.addMedia(url.absoluteString, title: title, episode: episode, qualityLabel: quality)
     }
 
     private func openVariant(_ choice: ModuleStreamChoice) async {
         guard !busy, let selected = variantStream?.selecting(choice) else { return }
         busy = true; failure = nil
         defer { busy = false }
-        do { try await open(selected, title: variantTitle, episode: variantEpisode) }
+        do { try await open(selected, title: variantTitle, episode: variantEpisode, quality: choice.label) }
         catch { failure = SourceFailure.message(stage: "Media validation", error: error) }
     }
 
     private func play(_ episode: ModuleEpisode, language: String) async {
         guard !busy, let runtime else { return }
-        busy = true; failure = nil; variants = []
+        busy = true; failure = nil; variants = []; preferredLanguage = language
         defer { busy = false }
         do {
             let info = key(episode, language).map { LocalEpisodeInfo(key: $0, seriesTitle: details?.title ?? selectedCard?.title ?? "Series", episodeTitle: episode.title, number: episode.number) }
@@ -225,7 +226,7 @@ struct NetworkDemoView: View {
             }
             guard !allowed.isEmpty else { throw ModuleRuntimeError.rejected("No authorized media variant was returned.") }
             if allowed.count == 1, let selected = stream.selecting(allowed[0]) {
-                try await open(selected, title: title, episode: info)
+                try await open(selected, title: title, episode: info, quality: allowed[0].label)
             } else { variants = allowed; variantTitle = title; variantStream = stream; variantEpisode = info }
         } catch { failure = SourceFailure.message(stage: "Resolve stream", error: error, transport: runtime.transportIssue) }
     }

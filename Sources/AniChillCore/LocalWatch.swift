@@ -45,6 +45,22 @@ public enum LocalWatch {
             return descending ? $0.number > $1.number : $0.number < $1.number
         }
     }
+    /// Follow the exact current episode, never jump back to an earlier unwatched title.
+    /// Preserve language; unavailable episodes are not silently played in another language.
+    public static func nextAfter(_ episodes: [ModuleEpisode], current: LocalEpisodeKey) -> ModuleEpisode? {
+        let ordered = sorted(episodes)
+        guard let index = ordered.firstIndex(where: { $0.href == current.reference }) else { return nil }
+        return ordered.dropFirst(index + 1).first {
+            $0.number > ordered[index].number &&
+            (current.language == "sub" ? $0.subAvailable : current.language == "dub" && $0.dubAvailable)
+        }
+    }
+
+    public static func preferredChoice(_ choices: [ModuleStreamChoice], label: String?) -> ModuleStreamChoice? {
+        if let label, let exact = choices.first(where: { $0.label == label }) { return exact }
+        return choices.first
+    }
+
     /// Prefer the earliest still-unwatched playable episode.
     public static func next(_ episodes: [ModuleEpisode], watched: Set<String>) -> ModuleEpisode? {
         sorted(episodes).first { !watched.contains($0.href) && ($0.subAvailable || $0.dubAvailable) }

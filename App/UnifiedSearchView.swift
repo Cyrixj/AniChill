@@ -9,6 +9,9 @@ struct UnifiedSearchView: View {
     @State private var busy = false
     @State private var task: Task<Void, Never>?
     @State private var currentSource = ""
+    @State private var selectedSource: String?
+    @AppStorage("recentSourceSearches") private var recentJSON = Data()
+    private var recent: [String] { (try? JSONDecoder().decode([String].self, from: recentJSON)) ?? [] }
     private var active: [InstalledModule] {
         packages.modules.filter { packages.sessionGrants[$0.id] != nil }
     }
@@ -23,7 +26,19 @@ struct UnifiedSearchView: View {
                             .disabled(busy || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || active.isEmpty)
                         if busy { Spacer(); ProgressView(); Button("Cancel") { task?.cancel() } }
                     }
+                    if active.count > 1 {
+                        Picker("Search in", selection: $selectedSource) {
+                            Text("All enabled sources").tag(String?.none)
+                            ForEach(active) { item in Text(item.manifest.name).tag(Optional(item.id)) }
+                        }.disabled(busy)
+                    }
                     if busy { Text("Searching \(currentSource)").font(.caption).foregroundStyle(.secondary) }
+                }
+                if !recent.isEmpty && !busy && batch == nil {
+                    Section("Recent searches") {
+                        ForEach(recent, id: \.self) { term in Button(term) { query = term; start() }.disabled(active.isEmpty) }
+                        Button("Clear recent searches", role: .destructive) { recentJSON = Data() }
+                    }
                 }
                 Section("Sources · \(active.count) enabled") {
                     if packages.modules.isEmpty { Text("Install sources in the Sources tab first.").foregroundStyle(.secondary) }
@@ -54,14 +69,16 @@ struct UnifiedSearchView: View {
                     }
                 }
             }.navigationTitle("Search")
+                .onChange(of: active.map(\.id)) { _, ids in if let selectedSource, !ids.contains(selectedSource) { self.selectedSource = nil } }
                 .onDisappear { task?.cancel() }
         }
     }
     private func start() {
         guard !busy, !active.isEmpty, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let items = active
+        let items = active.filter { selectedSource == nil || $0.id == selectedSource }
         let grants = packages.sessionGrants
-        let term = query
+        let term = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        recentJSON = (try? JSONEncoder().encode([term] + Array(recent.filter { $0.caseInsensitiveCompare(term) != .orderedSame }.prefix(9)))) ?? Data()
         busy = true; batch = nil
         task = Task { @MainActor in
             defer { busy = false; currentSource = "" }

@@ -27,4 +27,23 @@ final class LocalWatchTests: XCTestCase {
         XCTAssertNil(LocalWatch.fraction(position: .nan, duration: 10))
         XCTAssertNil(LocalWatch.fraction(position: 1, duration: 0))
     }
+    func testNextEpisodeKeepsLanguageAndDoesNotJumpBackward() {
+        let title = LocalTitleKey(sourceID: "source", reference: "series")
+        let episodes = [
+            ModuleEpisode(number: 4, href: "four", title: "Fourth", subAvailable: true, dubAvailable: true),
+            ModuleEpisode(number: 1, href: "one", title: "First", subAvailable: true, dubAvailable: true),
+            ModuleEpisode(number: 2, href: "two", title: "Second", subAvailable: true, dubAvailable: true),
+            ModuleEpisode(number: 3, href: "three", title: "Third", subAvailable: true, dubAvailable: false)
+        ]
+        XCTAssertEqual(LocalWatch.nextAfter(episodes, current: .init(title: title, reference: "two", language: "dub"))?.href, "four")
+        XCTAssertEqual(LocalWatch.nextAfter(episodes, current: .init(title: title, reference: "two", language: "sub"))?.href, "three")
+        XCTAssertNil(LocalWatch.nextAfter(episodes, current: .init(title: title, reference: "missing", language: "sub")))
+        XCTAssertNil(LocalWatch.nextAfter(episodes, current: .init(title: title, reference: "four", language: "sub")))
+    }
+    func testVariantPreferenceUsesOnlyAvailableChoices() {
+        let choices = [ModuleStreamChoice(label: "720p", url: "https://example.org/a.mp4"), ModuleStreamChoice(label: "1080p", url: "https://example.org/b.mp4")]
+        XCTAssertEqual(LocalWatch.preferredChoice(choices, label: "1080p"), choices[1])
+        XCTAssertEqual(LocalWatch.preferredChoice(choices, label: "4K"), choices[0])
+        XCTAssertNil(LocalWatch.preferredChoice([], label: "1080p"))
+    }
 }
