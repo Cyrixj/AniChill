@@ -15,7 +15,10 @@ struct PlaybackView: View {
     @State private var attempt = 0
     @State private var selectedAudio = ""
     @State private var selectedSubtitle = ""
+    @AppStorage("preferredPlaybackSpeed") private var savedSpeed: Double = 1
     @State private var speed: Float = 1
+    @State private var scrubbing = false
+    @State private var scrubPosition: Double = 0
     @State private var position: Double = 0
     @State private var duration: Double = 0
     @State private var bitrate: Double?
@@ -44,10 +47,19 @@ struct PlaybackView: View {
                     Button("Retry") { attempt += 1 }.buttonStyle(.borderedProminent)
                 }
                 if duration > 0 {
-                    ProgressView(value: min(position / duration, 1)).tint(.cyan)
-                    Text("\(time(position)) / \(time(duration))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Slider(value: Binding(get: { scrubbing ? scrubPosition : min(position, duration) }, set: { scrubPosition = $0 }), in: 0...duration, onEditingChanged: { editing in
+                        if editing { scrubPosition = position; scrubbing = true }
+                        else { seek(scrubPosition); scrubbing = false }
+                    }).tint(.cyan).accessibilityLabel("Seek video")
+                    HStack {
+                        Button { seek(position - 10) } label: { Image(systemName: "gobackward.10") }
+                        Spacer()
+                        Text("\(time(scrubbing ? scrubPosition : position)) / \(time(duration))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Spacer()
+                        Button { seek(position + 10) } label: { Image(systemName: "goforward.10") }
+                    }.buttonStyle(.bordered)
                     if position / duration >= 0.95, item.episode != nil {
-                        Button("Return to episode list") { save(); dismiss() }.buttonStyle(.borderedProminent)
+                        Button("Done watching") { save(); dismiss() }.buttonStyle(.borderedProminent)
                     }
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -102,7 +114,7 @@ struct PlaybackView: View {
                         } label: { Image(systemName: "captions.bubble.fill") }.accessibilityLabel("Subtitle preference")
                         Menu {
                             ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2], id: \.self) { rate in
-                                Button(String(format: "%gx", rate)) { speed = rate; player?.defaultRate = rate; if player?.rate != 0 { player?.rate = rate } }
+                                Button(String(format: "%gx", rate)) { speed = rate; savedSpeed = Double(rate); player?.defaultRate = rate; if player?.rate != 0 { player?.rate = rate } }
                             }
                         } label: { Label(String(format: "%gx", speed), systemImage: "speedometer") }
                     }.buttonStyle(.bordered)
@@ -117,6 +129,11 @@ struct PlaybackView: View {
             }
     }
 
+    private func seek(_ target: Double) {
+        guard target.isFinite, duration > 0 else { return }
+        let value = max(0,min(duration,target))
+        position = value; player?.seek(to: CMTime(seconds: value, preferredTimescale: 600))
+    }
     private func quality(_ rate: Double) -> String { rate == 0 ? "Auto" : String(format: "%g Mb/s cap", rate / 1_000_000) }
 
     private func time(_ seconds: Double) -> String {
@@ -130,6 +147,7 @@ struct PlaybackView: View {
 
     private func run() async {
         player?.pause()
+        speed = Float(max(0.5,min(2,savedSpeed)))
         failure = nil; audio = nil; subtitles = nil; selectedAudio = ""; selectedSubtitle = ""
         status = "Preparing media"; bitrate = nil
         let asset = AVURLAsset(url: playbackURL)

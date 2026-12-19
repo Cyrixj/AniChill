@@ -51,6 +51,7 @@ final class AppState: ObservableObject {
     @Published var error: String?
     @Published var importing = false
     @Published var downloading = false
+    @Published var directDownloadID: UUID?
     @Published var active: MediaItem?
     private let defaults = UserDefaults.standard
     private let fm = FileManager.default
@@ -189,7 +190,7 @@ final class AppState: ObservableObject {
         guard !downloading else { return }
         let ext = item.url.pathExtension.lowercased()
         guard ["mp4","mov","m4v"].contains(ext) else { error = "Offline saving supports direct MP4, MOV, M4V and downloadable HLS VOD."; return }
-        downloading = true; defer { downloading = false }
+        downloading = true; directDownloadID = item.id; defer { downloading = false; directDownloadID = nil }
         do {
             let (temp, response) = try await URLSession.shared.download(from: item.url)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), http.url?.scheme == "https", let mime = http.mimeType, mime.hasPrefix("video/") || mime == "application/octet-stream" else { throw RepositoryError.invalidResponse }
@@ -199,6 +200,15 @@ final class AppState: ObservableObject {
             if let index = media.firstIndex(where: { $0.id == item.id }) { media[index].localFilename = filename; persist() }
             else { try? fm.removeItem(at: destination) }
         } catch { self.error = error.localizedDescription }
+    }
+    func removeOfflineCopy(_ item: MediaItem) {
+        guard item.url.scheme != "file" else { error = "This is an imported local file. Remove the media item instead."; return }
+        hls.cancelOrDelete(item.id)
+        if let filename = item.localFilename, let folder = try? offlineFolder() {
+            do { let url = folder.appendingPathComponent(filename); if fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) } }
+            catch { self.error = error.localizedDescription; return }
+        }
+        if let index = media.firstIndex(where: { $0.id == item.id }) { media[index].localFilename = nil; persist() }
     }
     func delete(_ item: MediaItem) {
         hls.cancelOrDelete(item.id)
@@ -271,6 +281,13 @@ struct HomeView: View {
                                     }
                                 }
                             }.buttonStyle(.plain)
+                        }
+                        GlassPanel {
+                            VStack(alignment: .leading, spacing: 14) {
+                                NavigationLink { DiscoverSourcesView() } label: { Label("Discover installed sources", systemImage: "sparkle.magnifyingglass").font(.headline) }
+                                NavigationLink { LocalWatchlistView() } label: { Label("Watchlist", systemImage: "bookmark").font(.headline) }
+                                NavigationLink { DownloadsView() } label: { Label("Downloads", systemImage: "arrow.down.circle").font(.headline) }
+                            }
                         }
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Discover AniChill").font(.title2.bold())
@@ -346,6 +363,12 @@ struct SourcesView: View {
                                 Text("Add a repository").font(.headline)
                                 NavigationLink("Test async module runtime") { AsyncPreviewView() }
                                 NavigationLink("Browse network test source") { NetworkDemoView() }
+                                Menu("Install original test source") {
+                                    Button("Network Demo") { Task { await packages.inspectBundled("anichill-network-demo") } }
+                                    Button("Discovery Demo") { Task { await packages.inspectBundled("anichill-discovery-demo") } }
+                                    Button("Dynamic Demo") { Task { await packages.inspectBundled("anichill-dynamic-demo") } }
+                                    Button("HLS Demo") { Task { await packages.inspectBundled("anichill-hls-demo") } }
+                                }.disabled(packages.busy)
                                 TextField("Repository JSON or GitHub URL", text: $address).textFieldStyle(.roundedBorder).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                                 Button {
                                     Task { await state.importRepository(address) }
@@ -358,6 +381,9 @@ struct SourcesView: View {
                         }
                         if !packages.modules.isEmpty {
                             Text("Installed modules").font(.title2.bold())
+                            if !packages.rememberedIDs.isEmpty {
+                                Button("Enable remembered sources (\(packages.rememberedIDs.count))") { packages.enableRemembered() }.buttonStyle(.borderedProminent)
+                            }
                             ForEach(packages.modules) { item in
                                 GlassPanel {
                                     HStack {
@@ -365,6 +391,7 @@ struct SourcesView: View {
                                         VStack(alignment: .leading) {
                                             Text(item.manifest.name).font(.headline)
                                             Text(item.manifest.moduleVersion + (packages.sessionGrants[item.id] == nil ? " · Saved, inactive" : " · Search enabled")).font(.caption).foregroundStyle(.secondary)
+                                            if packages.rememberedIDs.contains(item.id) { Text("Permissions remembered").font(.caption2).foregroundStyle(.secondary) }
                                             NavigationLink("Review authorization") { ModuleAuthorizationView(item: item) }.font(.caption)
                                             if packages.sessionGrants[item.id] != nil {
                                                 Button("Disable combined search") { packages.deactivate(item) }.font(.caption)
@@ -499,6 +526,7 @@ struct LibraryView: View {
                                 }
                             }
                         }
+                        NavigationLink { DownloadsView() } label: { Label("Manage downloads", systemImage: "arrow.down.circle").padding(12) }
                         NavigationLink { LocalWatchlistView() } label: {
                             HStack { Label("Series watchlist", systemImage: "bookmark.fill"); Spacer(); Text("\(state.watchlist.count)").foregroundStyle(.secondary); Image(systemName: "chevron.right") }
                                 .padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
@@ -570,7 +598,7 @@ struct SettingsView: View {
                 }
                 Section("Privacy") { Text("Watch progress, favorites and watchlists stay on this device. No account required.").font(.footnote) }
                 Section("About") {
-                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.11.0")
+                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.12.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")

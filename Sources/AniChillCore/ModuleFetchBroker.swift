@@ -9,6 +9,8 @@ public enum NetworkDemo {
     public static let video = "https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-demo.mp4"
     public static let maxBytes = 32 * 1024
     public static let reviewedMaxBytes = 512 * 1024
+    public static let dynamicDigest = "a070885b01faa50b350108a8a2381159692fee72f3e011c0f34101f9430aaab6"
+    public static let dynamicLow = "https://raw.githubusercontent.com/Cyrixj/AniChill/main/Fixtures/discovery-motion-144.mp4"
     public static let discoveryDigest = "9f99368c9e502193b195ba25d0824de111019286c7bc82022607382f6d9da4a9"
     public static let packageDigest = "9a80f49c50306fbaa5b7130911b6c63464f88a2a64b004651e4cacbce4660f87"
 }
@@ -45,12 +47,26 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         guard message.frameInfo.isMainFrame, let request = message.body as? [String: Any],
               let url = request["url"] as? String, let method = request["method"] as? String,
               (grant?.permits(url: url, method: method) ?? Self.permits(url: url, method: method)), let headers = request["headers"] as? [String: String],
-              headers.allSatisfy({ $0.key.lowercased() == "accept" && Self.acceptedTypes.contains($0.value) }),
-              headers.count <= 1,
-              request["hasBody"] as? Bool == false, !inFlight, calls < 24 else {
+              headers.allSatisfy({ ($0.key.lowercased() == "accept" && Self.acceptedTypes.contains($0.value)) ||
+                  (method == "POST" && $0.key.lowercased() == "content-type" && $0.value == "application/json") }),
+              headers.count <= 2, Set(headers.keys.map { $0.lowercased() }).count == headers.count,
+              !inFlight, calls < (grant?.publisherVerified == false ? 60 : 24) else {
             lastIssue = "Request denied: URL, method, headers, or request quota not approved."
             replyHandler(nil, "Module request denied by network permissions or quota.")
             return
+        }
+        let body: Data?
+        if method == "POST" {
+            guard let text = request["bodyJSON"] as? String, text.utf8.count <= 16 * 1024,
+                  let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8)),
+                  JSONSerialization.isValidJSONObject(parsed) else {
+                lastIssue = "POST requires a bounded JSON object or array."
+                replyHandler(nil, lastIssue); return
+            }
+            body = Data(text.utf8)
+        } else {
+            guard request["hasBody"] as? Bool == false else { replyHandler(nil, "Unexpected request body"); return }
+            body = nil
         }
         calls += 1; inFlight = true
         let hint = (request["maxBytesHint"] as? Int) ?? NetworkDemo.maxBytes
@@ -62,7 +78,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
                 if grant?.publisherVerified == false {
                     guard let host = URL(string: url)?.host, await PublicDNS.check(host) else { throw ModuleRuntimeError.rejected("Non-public DNS destination") }
                 }
-                let response = try await Self.fetchApproved(url: url, limit: limit, accept: headers.values.first ?? "application/json", method: method)
+                let response = try await Self.fetchApproved(url: url, limit: limit, accept: headers.first(where: { $0.key.lowercased() == "accept" })?.value ?? "application/json", method: method, body: body)
                 if let status = response["status"] as? Int, !(200..<300).contains(status) { lastIssue = "Source returned HTTP \(status)." }
                 else if response["bodyDropped"] as? Bool == true { lastIssue = "Response exceeded the body limit or was not UTF-8." }
                 replyHandler(response, nil)
@@ -75,7 +91,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         try await fetchApproved(url: NetworkDemo.catalog, limit: limit)
     }
 
-    private static func fetchApproved(url: String, limit: Int, accept: String = "application/json", method: String = "GET") async throws -> [String: Any] {
+    private static func fetchApproved(url: String, limit: Int, accept: String = "application/json", method: String = "GET", body: Data? = nil) async throws -> [String: Any] {
         guard let endpoint = URL(string: url) else { throw ModuleRuntimeError.invalidResult }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -88,6 +104,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: endpoint)
         request.httpMethod = method
+        if let body { request.httpBody = body; request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         request.setValue(accept, forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.url == endpoint else { throw ModuleRuntimeError.invalidResult }
@@ -111,7 +128,8 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
     static let shim = """
     globalThis.fetchv2 = async (url, headers = {}, method = "GET", body = null, options = {}) => {
         const r = await window.webkit.messageHandlers.aniFetch.postMessage({
-            url: String(url), headers, method, hasBody: body !== null,
+            url: String(url), headers, method: String(method).toUpperCase(), hasBody: body !== null,
+            bodyJSON: body === null ? "" : (typeof body === "string" ? body : JSON.stringify(body)),
             maxBytesHint: options.maxBytesHint ?? 32768
         });
         r.text = async () => {

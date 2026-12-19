@@ -35,6 +35,7 @@ struct UnifiedSearchView: View {
                             }
                         }
                     }
+                    if !packages.rememberedIDs.isEmpty { Button("Enable remembered sources") { packages.enableRemembered() } }
                     if active.count > 24 { Text("Only the first 24 enabled sources are searched.").font(.caption) }
                 }
                 if let batch {

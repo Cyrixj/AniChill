@@ -48,6 +48,22 @@
       "compatibility": {
         "contractVersion": 4
       }
+    },
+    {
+      "moduleId": "anichill-dynamic-demo",
+      "name": "AniChill Dynamic Demo",
+      "contentType": "video",
+      "version": "1.0.0",
+      "sha256": "a070885b01faa50b350108a8a2381159692fee72f3e011c0f34101f9430aaab6",
+      "packageUrl": "https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-dynamic-demo.zip",
+      "presentation": {
+        "category": "Video",
+        "language": "English",
+        "recommended": true
+      },
+      "compatibility": {
+        "contractVersion": 4
+      }
     }
   ]
 }

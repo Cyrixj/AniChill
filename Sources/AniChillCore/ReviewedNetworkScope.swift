@@ -18,6 +18,26 @@ public enum ReviewedNetworkScope {
         return true
     }
 
+    /// A reviewed endpoint may allow varying query parameters; a trailing slash
+    /// additionally permits safe path segments underneath that directory.
+    public static func supportsRoute(_ value: String) -> Bool {
+        guard supportsMetadata(value), let parts = URLComponents(string: value),
+              parts.query == nil, parts.percentEncodedPath == parts.path, parts.path != "/",
+              parts.path.first == "/", safeRoutePath(parts.path) else { return false }
+        return true
+    }
+    private static func safeRoutePath(_ path: String) -> Bool {
+        guard !path.contains("//"), !path.contains(".."), !path.contains("\\"),
+              path.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45,46,47,95,126].contains($0) }) else { return false }
+        return !path.split(separator: "/").contains(".")
+    }
+    public static func route(_ approved: String, permits request: String) -> Bool {
+        guard supportsRoute(approved), supportsMetadata(request),
+              let scope = URLComponents(string: approved), let target = URLComponents(string: request),
+              scope.host == target.host, target.percentEncodedPath == target.path, safeRoutePath(target.path) else { return false }
+        return scope.path.hasSuffix("/") ? target.path.hasPrefix(scope.path) : target.path == scope.path
+    }
+
     public static func directMedia(_ value: String) -> Bool {
         guard supportsMetadata(value), let url = URL(string: value), url.query == nil else { return false }
         return ["mp4", "m4v", "mov"].contains(url.pathExtension.lowercased())

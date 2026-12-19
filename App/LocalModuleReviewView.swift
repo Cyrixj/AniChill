@@ -9,6 +9,8 @@ struct LocalModuleReviewView: View {
     @State private var package: InspectedModulePackage?
     @State private var metadata = ""
     @State private var media = ""
+    @State private var routes = ""
+    @State private var post = ""
     @State private var consent = false
     @State private var grant: VerifiedModuleGrant?
     @State private var failure: String?
@@ -26,6 +28,13 @@ struct LocalModuleReviewView: View {
                         }
                     } else { Text("Entry too large for in-app review.").foregroundStyle(.red) }
                     ForEach(SourceCompatibility.entryHints(package), id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                    if package.digest == NetworkDemo.dynamicDigest {
+                        Button("Load original dynamic test permissions") {
+                            metadata = ""; routes = NetworkDemo.catalog
+                            media = [NetworkDemo.video, NetworkDemo.dynamicLow].joined(separator: "\n")
+                            post = ""; reset()
+                        }
+                    }
                     if package.digest == HLSFixture.moduleDigest {
                         Button("Load original HLS test permissions") {
                             metadata = HLSFixture.moduleMetadata
@@ -40,6 +49,16 @@ struct LocalModuleReviewView: View {
                 TextEditor(text: $metadata).font(.caption.monospaced()).frame(minHeight: 90)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onChange(of: metadata) { _, _ in reset() }
+            }
+            Section("Dynamic metadata endpoints (optional)") {
+                Text("Approve specific HTTPS endpoints for varying search queries. A trailing slash permits paths beneath that directory. Only use trusted public source APIs.").font(.caption).foregroundStyle(.secondary)
+                TextEditor(text: $routes).font(.caption.monospaced()).frame(minHeight: 75)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of: routes) { _, _ in reset() }
+            }
+            Section("JSON POST endpoints (optional)") {
+                Text("Explicit exact HTTPS endpoints only. A module may send JSON data to these URLs. Leave empty unless your source requires it.").font(.caption).foregroundStyle(.secondary)
+                TextEditor(text: $post).font(.caption.monospaced()).frame(minHeight: 75)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of: post) { _, _ in reset() }
             }
             Section("Media URLs") {
                 Text("One exact URL per line. Public HTTPS MP4/MOV/M4V (no URL query) or immutable GitHub unencrypted HLS VOD including all child playlists and segments.").font(.caption).foregroundStyle(.secondary)
@@ -58,12 +77,27 @@ struct LocalModuleReviewView: View {
                         do { try packages.activate(item, grant: grant) }
                         catch { failure = error.localizedDescription }
                     }.disabled(packages.sessionGrants[item.id] == grant)
+                    Button("Remember these permissions for future activation") {
+                        do { try packages.rememberReviewed(item, grant: grant) }
+                        catch { failure = error.localizedDescription }
+                    }
+                    if packages.rememberedScope(item) != nil {
+                        Button("Forget remembered permissions", role: .destructive) { packages.forgetReviewed(item); reset() }
+                    }
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
             }
         }.navigationTitle("Review source")
             .task {
-                do { package = try packages.load(item) }
+                do {
+                    package = try packages.load(item)
+                    if let saved = packages.rememberedScope(item) {
+                        metadata = saved.metadataURLs.joined(separator: "\n")
+                        media = saved.mediaURLs.joined(separator: "\n")
+                        routes = (saved.metadataRoutes ?? []).joined(separator: "\n")
+                        post = (saved.jsonPostURLs ?? []).joined(separator: "\n")
+                    }
+                }
                 catch { failure = error.localizedDescription }
             }
     }
@@ -74,7 +108,7 @@ struct LocalModuleReviewView: View {
     }
     private func approve() {
         guard let package, consent, package.script.utf8.count <= 100_000 else { return }
-        do { grant = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: urls(metadata), mediaURLs: urls(media)); failure = nil }
+        do { grant = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: urls(metadata), mediaURLs: urls(media), metadataRoutes: urls(routes), jsonPostURLs: urls(post)); failure = nil }
         catch { grant = nil; failure = error.localizedDescription }
     }
 }

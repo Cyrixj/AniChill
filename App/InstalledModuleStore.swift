@@ -18,6 +18,7 @@ struct InstalledModule: Codable, Identifiable, Equatable {
 @MainActor
 final class InstalledModuleStore: ObservableObject {
     @Published private(set) var modules: [InstalledModule] = []
+    @Published private(set) var rememberedIDs: Set<String> = []
     @Published private(set) var sessionGrants: [String: VerifiedModuleGrant] = [:]
     @Published private(set) var busy = false
     @Published var error: String?
@@ -26,6 +27,9 @@ final class InstalledModuleStore: ObservableObject {
     private let fm = FileManager.default
     private let defaults = UserDefaults.standard
     private struct SavedApproval: Codable { let key: String; let envelope: String }
+    private func updateRemembered() {
+        rememberedIDs = Set(modules.filter { defaults.data(forKey: "reviewedScope." + $0.sha256) != nil || savedApproval($0) != nil }.map(\.id))
+    }
 
     init() {
         do {
@@ -34,6 +38,7 @@ final class InstalledModuleStore: ObservableObject {
                 modules = try JSONDecoder().decode([InstalledModule].self, from: Data(contentsOf: index))
             }
         } catch { self.error = error.localizedDescription }
+        updateRemembered()
     }
 
     private func directory() throws -> URL {
@@ -47,6 +52,20 @@ final class InstalledModuleStore: ObservableObject {
         let index = try directory().appendingPathComponent("index.json")
         try JSONEncoder().encode(updated).write(to: index, options: .atomic)
         modules = updated
+        updateRemembered()
+    }
+
+    func inspectBundled(_ resource: String) async {
+        guard !busy, ["anichill-network-demo","anichill-discovery-demo","anichill-hls-demo","anichill-dynamic-demo"].contains(resource) else { return }
+        busy = true; defer { busy = false }
+        do {
+            guard let url = Bundle.main.url(forResource: resource, withExtension: "zip") else { throw ModuleRuntimeError.unavailable }
+            let data = try Data(contentsOf: url)
+            let package = try ModulePackageInspector.inspect(data)
+            let expected = ["anichill-network-demo":NetworkDemo.packageDigest,"anichill-discovery-demo":NetworkDemo.discoveryDigest,"anichill-hls-demo":HLSFixture.moduleDigest,"anichill-dynamic-demo":NetworkDemo.dynamicDigest]
+            guard package.digest == expected[resource] else { throw ModuleGrantError.mismatch }
+            prepare(package, data: data, origin: "Bundled original source", hashMatched: true)
+        } catch { self.error = error.localizedDescription }
     }
 
     func inspectLocal(_ url: URL) async {
@@ -104,6 +123,7 @@ final class InstalledModuleStore: ObservableObject {
         let package = try load(item)
         _ = try VerifiedModuleGrant.verify(Data(envelope.utf8), trustedKey: bytes, manifest: package.manifest, digest: package.digest)
         defaults.set(try JSONEncoder().encode(SavedApproval(key: key, envelope: envelope)), forKey: "moduleApproval." + item.sha256)
+        updateRemembered()
     }
 
     func savedApproval(_ item: InstalledModule) -> (String, String)? {
@@ -112,7 +132,38 @@ final class InstalledModuleStore: ObservableObject {
         return (approval.key, approval.envelope)
     }
 
-    func revokeApproval(_ item: InstalledModule) { defaults.removeObject(forKey: "moduleApproval." + item.sha256); deactivate(item) }
+    func rememberReviewed(_ item: InstalledModule, grant: VerifiedModuleGrant) throws {
+        guard !grant.publisherVerified, grant.matches(try load(item)) else { throw ModuleGrantError.mismatch }
+        defaults.set(try JSONEncoder().encode(grant.payload), forKey: "reviewedScope." + item.sha256)
+        updateRemembered()
+    }
+    func rememberedScope(_ item: InstalledModule) -> ModuleGrantPayload? {
+        guard let bytes = defaults.data(forKey: "reviewedScope." + item.sha256),
+              let scope = try? JSONDecoder().decode(ModuleGrantPayload.self, from: bytes), scope.sha256 == item.sha256,
+              scope.moduleId == item.id, scope.moduleVersion == item.manifest.moduleVersion else { return nil }
+        return scope
+    }
+    func enableRemembered() {
+        var failures = 0
+        for item in modules where rememberedIDs.contains(item.id) {
+            do {
+                let package = try load(item)
+                let grant: VerifiedModuleGrant
+                if let scope = rememberedScope(item) {
+                    guard package.script.utf8.count <= 100_000 else { throw ModuleGrantError.invalid }
+                    grant = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: scope.metadataURLs, mediaURLs: scope.mediaURLs, metadataRoutes: scope.metadataRoutes ?? [], jsonPostURLs: scope.jsonPostURLs ?? [])
+                } else if let (key, envelope) = savedApproval(item), let bytes = Data(base64Encoded: key.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    grant = try VerifiedModuleGrant.verify(Data(envelope.utf8), trustedKey: bytes, manifest: package.manifest, digest: package.digest)
+                } else { throw ModuleGrantError.invalid }
+                try activate(item, grant: grant)
+            } catch { failures += 1 }
+        }
+        if failures > 0 { error = "\(failures) remembered source(s) could not be verified. Review them again." }
+    }
+    func forgetReviewed(_ item: InstalledModule) {
+        defaults.removeObject(forKey: "reviewedScope." + item.sha256); deactivate(item); updateRemembered()
+    }
+    func revokeApproval(_ item: InstalledModule) { defaults.removeObject(forKey: "moduleApproval." + item.sha256); forgetReviewed(item) }
 
     func updateStatus(_ candidate: ModuleInfo, repositoryURL: String) -> ModuleUpdateStatus? {
         guard let item = modules.first(where: { $0.id == candidate.id }) else { return nil }

@@ -17,9 +17,9 @@ public struct SourceSearchBatch: Equatable {
 /// Bounded fan-out, one WebKit runtime at a time. Failures never hide other sources.
 @MainActor
 public enum UnifiedSourceSearch {
-    public static func run(query: String, sourceIDs: [String], search: (String, String) async throws -> [ModuleCard]) async -> SourceSearchBatch {
+    public static func run(query: String, sourceIDs: [String], allowEmpty: Bool = false, search: (String, String) async throws -> [ModuleCard]) async -> SourceSearchBatch {
         let query = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
-        guard !query.isEmpty else { return SourceSearchBatch(results: [], reports: []) }
+        guard allowEmpty || !query.isEmpty else { return SourceSearchBatch(results: [], reports: []) }
         var seen = Set<String>(), results: [SourceSearchResult] = [], reports: [SourceSearchReport] = []
         for id in sourceIDs.prefix(24) {
             guard !Task.isCancelled else { break }

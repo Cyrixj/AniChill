@@ -26,6 +26,8 @@ jobs:
         run: ANICHILL_DISCOVERY_FIXTURE="$PWD/App/Resources" swift test --filter DiscoveryTests/testLiveDiscoveryFixtureWhenRequested
       - name: Test reviewed module and HLS playlist graph
         run: ANICHILL_REVIEWED_FIXTURE="$PWD/App/Resources/anichill-hls-demo.zip" swift test --filter ReviewedSourceTests/testLiveReviewedHLSModuleWhenRequested
+      - name: Test approved dynamic query module
+        run: ANICHILL_DYNAMIC_FIXTURE="$PWD/App/Resources/anichill-dynamic-demo.zip" swift test --filter DynamicScopeTests/testLiveDynamicModuleWhenRequested
       - name: Verify original HLS and subtitle files
         run: ANICHILL_HLS_FIXTURE="$PWD/Fixtures/hls" swift test --filter HLSFixtureTests/testLiveHLSFixtureWhenRequested
       - name: Verify original remote media
@@ -42,8 +44,8 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R DerivedData/Build/Products/Release-iphoneos/AniChill.app Payload/
-          /usr/bin/zip -qry AniChill-0.11.0-unsigned.ipa Payload
+          /usr/bin/zip -qry AniChill-0.12.0-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
           name: AniChill-unsigned
-          path: AniChill-0.11.0-unsigned.ipa
+          path: AniChill-0.12.0-unsigned.ipa

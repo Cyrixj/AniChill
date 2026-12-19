@@ -1,4 +1,4 @@
-# AniChill 0.11.0 — local episode tracking, watchlists and HLS downloads
+# AniChill 0.12.0 — integrated source discovery, dynamic request scopes and downloads
 
 An original native media player for iPhone and iPad. Target: iOS 17+, anime,
 movies and TV series, cinematic glass interface, user-supplied module repositories,
@@ -140,3 +140,10 @@ Repository format reference: https://synthetiq.uk/modules/
 - Saved series watchlist, chronological episode filter, continue to next uncompleted available episode, reopen series through source review, and discovery feed pagination.
 - Native AVFoundation HLS download tasks, persistent system-provided asset locations, progress, cancellation and background task restoration. Only download authorized VOD media. DRM/live streams may fail; downloaded media selection and physical-device offline playback require testing. Direct file downloads remain supported.
 - Existing source compatibility boundaries remain; external publisher-signed proprietary binaries are not automatically executed.
+
+## 0.12.0
+- Remember explicitly reviewed permissions bound to an exact module digest. Enable remembered sources in a deliberate one-tap action each app session; invalid or replaced packages cannot inherit permissions.
+- Optional exact HTTPS metadata endpoints with variable query parameters or directory-prefix routes (safe path segments only). Optional exact JSON POST endpoint permission, 16 KiB bounded JSON object/array body. Signed grants retain prior GET-only rules. No credentials, redirects, wildcard hosts or arbitrary headers; public DNS check is not DNS pinning.
+- Original Dynamic Demo fixture uses changing query strings and quality alternatives. JSON POST authorization is unit/policy tested, not tested against a real third-party POST API.
+- Global source discovery page, source-level watchlist saves, bundled demo installation, dedicated downloads center with history-preserving removal, and player seek bar, ±10-second jumps and remembered playback speed.
+- Synthetiq's catalogue exposes video module metadata and vendor-specific compatibility flags. No proprietary module execution or vendor signature verification is claimed.
