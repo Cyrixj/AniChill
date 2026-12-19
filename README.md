@@ -1,4 +1,4 @@
-# AniChill 0.9.0 — combined search, source diagnostics and player improvements
+# AniChill 0.10.0 — AniList progress sync and watch library
 
 An original native media player for iPhone and iPad. Target: iOS 17+, anime,
 movies and TV series, cinematic glass interface, user-supplied module repositories,
@@ -127,3 +127,9 @@ Repository format reference: https://synthetiq.uk/modules/
 - Public HTTPS direct MP4/MOV/M4V media URLs without queries can be explicitly approved for reviewed modules; public DNS is checked before native playback, not pinned. Signed grant rules remain unchanged. Native AVPlayer resolves and fetches its media independently, including redirects.
 - Immutable GitHub HLS VOD can now include explicit fMP4 initialization and segment references, in addition to MPEG-TS and subtitle playlists. No encryption, live, byte ranges, or arbitrary HLS hosts; fMP4 parser tested, device playback unverified.
 - HLS bitrate cap and subtitle preference persist across play sessions. A bitrate cap is a preference, not a guaranteed resolution.
+
+## 0.10.0
+- AniList public anime title search and optional account connection via AniList's documented PIN redirect flow. Register a personal application in AniList developer settings with redirect URL `https://anilist.co/api/v2/oauth/pin`, enter its client ID in Settings → AniList sync, authorize at AniList, and paste the resulting access token inside the app. Never share the token or client secret in chat or GitHub.
+- The device Keychain stores the token; it is not exposed to source scripts. Explicit user-confirmed progress updates read the existing list entry again before writing, disallow decreases and episode-count overflow, and do not send existing status or scores. This is manual synchronization, not automatic episode matching or bulk watchlist storage.
+- Search/filter the media library, mark favorites, mark watched or reset progress, view progress, and confirm before removing media. The existing direct-file offline download path is preserved; HLS offline downloads are not implemented.
+- Unit tests validate auth URL, progress checks and title decoding; a separate live public search smoke test is attempted in CI. Authenticated sync requires device testing with the user's personal AniList authorization.

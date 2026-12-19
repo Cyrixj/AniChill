@@ -7,9 +7,10 @@ import AniChillCore
 struct AniChillApp: App {
     @StateObject private var state = AppState()
     @StateObject private var packages = InstalledModuleStore()
+    @StateObject private var aniList = AniListAccount()
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(state).environmentObject(packages).preferredColorScheme(.dark)
+            RootView().environmentObject(state).environmentObject(packages).environmentObject(aniList).preferredColorScheme(.dark)
         }
     }
 }
@@ -27,8 +28,11 @@ struct MediaItem: Codable, Identifiable, Hashable {
     var localFilename: String?
     var position: Double?
     var duration: Double?
+    var favorite: Bool?
+    var manuallyCompleted: Bool?
 
     var watchedFraction: Double? {
+        if manuallyCompleted == true { return 1 }
         guard let position, let duration, duration > 0, position.isFinite, duration.isFinite else { return nil }
         return max(0, min(1, position / duration))
     }
@@ -94,6 +98,17 @@ final class AppState: ObservableObject {
               let index = media.firstIndex(where: { $0.id == id }) else { return }
         media[index].position = min(position, duration)
         media[index].duration = duration
+        persist()
+    }
+    func toggleFavorite(_ item: MediaItem) {
+        guard let index = media.firstIndex(where: { $0.id == item.id }) else { return }
+        media[index].favorite = media[index].favorite != true; persist()
+    }
+    func setWatched(_ item: MediaItem, watched: Bool) {
+        guard let index = media.firstIndex(where: { $0.id == item.id }) else { return }
+        media[index].manuallyCompleted = watched
+        if watched { if let duration = media[index].duration { media[index].position = duration } }
+        else { media[index].position = 0 }
         persist()
     }
     func offlineURL(for item: MediaItem) -> URL? {
@@ -404,45 +419,85 @@ struct ModuleDetail: View {
 
 struct LibraryView: View {
     @EnvironmentObject private var state: AppState
-    @State private var offlineOnly = false
+    @State private var filter = "All"
+    @State private var query = ""
+    @State private var pendingDelete: MediaItem?
+    private var shown: [MediaItem] {
+        state.media.filter { item in
+            guard query.isEmpty || item.title.localizedCaseInsensitiveContains(query) else { return false }
+            switch filter {
+            case "Offline": return state.offlineURL(for: item) != nil
+            case "Favorites": return item.favorite == true
+            case "Watching": return (item.watchedFraction ?? 0) > 0 && (item.watchedFraction ?? 0) < 0.95
+            case "Watched": return (item.watchedFraction ?? 0) >= 0.95
+            default: return true
+            }
+        }
+    }
     var body: some View {
         NavigationStack {
             ZStack {
                 CinemaBackground()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Toggle("Offline only", isOn: $offlineOnly).padding(.horizontal)
-                        if state.media.filter({ !offlineOnly || state.offlineURL(for: $0) != nil }).isEmpty {
-                            ContentUnavailableView("No saved media", systemImage: "rectangle.stack", description: Text("Open a link or local file to get started."))
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack {
+                                ForEach(["All","Watching","Watched","Favorites","Offline"], id: \.self) { name in
+                                    Button(name) { filter = name }
+                                        .buttonStyle(.bordered).tint(filter == name ? .cyan : .gray)
+                                }
+                            }
                         }
-                        ForEach(state.media.filter { !offlineOnly || state.offlineURL(for: $0) != nil }) { item in
+                        if shown.isEmpty {
+                            ContentUnavailableView("No matching media", systemImage: "rectangle.stack", description: Text("Open a link, local file or change your filter."))
+                        }
+                        ForEach(shown) { item in
                             GlassPanel {
-                                HStack {
-                                    Button { state.active = item } label: {
-                                        HStack {
-                                            Image(systemName: "play.circle.fill").font(.title).foregroundStyle(.cyan)
-                                            VStack(alignment: .leading) {
-                                                Text(item.title).foregroundStyle(.primary)
-                                                Text(state.offlineURL(for: item) == nil ? "Streaming link" : "Available offline").font(.caption).foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 12) {
+                                    HStack {
+                                        Button { state.active = item } label: {
+                                            HStack {
+                                                Image(systemName: "play.circle.fill").font(.title).foregroundStyle(.cyan)
+                                                VStack(alignment: .leading) {
+                                                    Text(item.title).foregroundStyle(.primary)
+                                                    Text(state.offlineURL(for: item) == nil ? "Streaming link" : "Available offline").font(.caption).foregroundStyle(.secondary)
+                                                }
                                             }
-                                        }
-                                    }.buttonStyle(.plain)
-                                    Spacer()
-                                    if state.offlineURL(for: item) == nil {
-                                        Button { Task { await state.download(item) } } label: { Image(systemName: "arrow.down.circle") }.disabled(state.downloading).accessibilityLabel("Save offline")
+                                        }.buttonStyle(.plain)
+                                        Spacer()
+                                        Button { state.toggleFavorite(item) } label: { Image(systemName: item.favorite == true ? "heart.fill" : "heart") }.accessibilityLabel("Toggle favorite")
+                                        Menu {
+                                            Button((item.watchedFraction ?? 0) >= 0.95 ? "Reset watch progress" : "Mark watched") {
+                                                state.setWatched(item, watched: (item.watchedFraction ?? 0) < 0.95)
+                                            }
+                                            if state.offlineURL(for: item) == nil {
+                                                Button("Save offline") { Task { await state.download(item) } }.disabled(state.downloading)
+                                            }
+                                            Button("Remove media", role: .destructive) { pendingDelete = item }
+                                        } label: { Image(systemName: "ellipsis.circle") }
                                     }
-                                    Button(role: .destructive) { state.delete(item) } label: { Image(systemName: "trash") }.accessibilityLabel("Remove media")
+                                    if let fraction = item.watchedFraction {
+                                        ProgressView(value: fraction).tint(.cyan)
+                                        Text(fraction >= 0.95 ? "Watched" : "\(Int(fraction * 100))% watched").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    NavigationLink { AniListView(initialTitle: item.title) } label: { Label("Sync anime progress", systemImage: "arrow.triangle.2.circlepath").font(.caption) }
                                 }
                             }
                         }
                     }.padding(20).frame(maxWidth: 800)
                 }
             }.navigationTitle("Library")
+                .searchable(text: $query, prompt: "Find saved media")
+                .alert("Remove media?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
+                    Button("Remove", role: .destructive) { if let item = pendingDelete { state.delete(item) }; pendingDelete = nil }
+                    Button("Cancel", role: .cancel) { pendingDelete = nil }
+                } message: { Text("This also removes its offline copy, if saved.") }
         }
     }
 }
 
 struct SettingsView: View {
+    @EnvironmentObject private var aniList: AniListAccount
     var body: some View {
         NavigationStack {
             List {
@@ -451,11 +506,10 @@ struct SettingsView: View {
                     LabeledContent("MPV integration", value: "Planned")
                 }
                 Section("Accounts") {
-                    LabeledContent("AniList sync", value: "Not connected")
-                    Text("Account synchronization will be enabled after OAuth setup.").font(.footnote).foregroundStyle(.secondary)
+                    NavigationLink { AniListView() } label: { LabeledContent("AniList sync", value: aniList.connected ? "Connected" : "Not connected") }
                 }
                 Section("About") {
-                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.0")
+                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.10.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")
