@@ -46,6 +46,9 @@ struct PlaybackView: View {
                 if duration > 0 {
                     ProgressView(value: min(position / duration, 1)).tint(.cyan)
                     Text("\(time(position)) / \(time(duration))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    if position / duration >= 0.95, item.episode != nil {
+                        Button("Return to episode list") { save(); dismiss() }.buttonStyle(.borderedProminent)
+                    }
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {

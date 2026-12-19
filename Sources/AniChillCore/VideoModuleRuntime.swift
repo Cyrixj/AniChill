@@ -95,6 +95,7 @@ public struct ModuleSection: Codable, Equatable, Identifiable {
     public let title: String
     public let style: String?
     public let items: [ModuleCard]
+    public init(id: String, title: String, style: String?, items: [ModuleCard]) { self.id = id; self.title = title; self.style = style; self.items = items }
 }
 public struct ModuleDiscoveryFeed: Codable, Equatable {
     public let items: [ModuleCard]

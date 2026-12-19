@@ -4,6 +4,7 @@ import AniChillCore
 @MainActor
 struct ModuleAuthorizationView: View {
     let item: InstalledModule
+    var initialCard: ModuleCard? = nil
     @EnvironmentObject private var packages: InstalledModuleStore
     @State private var key = ""
     @State private var envelope = ""
@@ -15,7 +16,7 @@ struct ModuleAuthorizationView: View {
     var body: some View {
         List {
             Section("Local review") {
-                NavigationLink("Review module code and permissions") { LocalModuleReviewView(item: item) }
+                NavigationLink("Review module code and permissions") { LocalModuleReviewView(item: item, initialCard: initialCard) }
                 Text("Run a compatible module without a publisher signature only after explicitly reviewing its code and approving exact URLs for this session.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Publisher authorization") {
@@ -45,7 +46,7 @@ struct ModuleAuthorizationView: View {
                 }
                 Section {
                     Toggle("I trust this publisher and permit these requests", isOn: $consent)
-                    NavigationLink("Open approved source") { NetworkDemoView(installed: item, grant: grant) }
+                    NavigationLink("Open approved source") { NetworkDemoView(installed: item, grant: grant, initialCard: initialCard) }
                         .disabled(!consent)
                     Button("Enable in combined search for this app session") {
                         do { try packages.activate(item, grant: grant) }

@@ -4,6 +4,7 @@ import AniChillCore
 @MainActor
 struct LocalModuleReviewView: View {
     let item: InstalledModule
+    var initialCard: ModuleCard? = nil
     @EnvironmentObject private var packages: InstalledModuleStore
     @State private var package: InspectedModulePackage?
     @State private var metadata = ""
@@ -52,7 +53,7 @@ struct LocalModuleReviewView: View {
                 Button("Approve for this session") { approve() }
                     .disabled(!consent || package == nil || (package?.script.utf8.count ?? 0) > 100_000)
                 if let grant, consent {
-                    NavigationLink("Open reviewed source") { NetworkDemoView(installed: item, grant: grant) }
+                    NavigationLink("Open reviewed source") { NetworkDemoView(installed: item, grant: grant, initialCard: initialCard) }
                     Button("Enable in combined search for this app session") {
                         do { try packages.activate(item, grant: grant) }
                         catch { failure = error.localizedDescription }

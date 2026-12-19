@@ -1,4 +1,4 @@
-# AniChill 0.10.0 — AniList progress sync and watch library
+# AniChill 0.11.0 — local episode tracking, watchlists and HLS downloads
 
 An original native media player for iPhone and iPad. Target: iOS 17+, anime,
 movies and TV series, cinematic glass interface, user-supplied module repositories,
@@ -133,3 +133,10 @@ Repository format reference: https://synthetiq.uk/modules/
 - The device Keychain stores the token; it is not exposed to source scripts. Explicit user-confirmed progress updates read the existing list entry again before writing, disallow decreases and episode-count overflow, and do not send existing status or scores. This is manual synchronization, not automatic episode matching or bulk watchlist storage.
 - Search/filter the media library, mark favorites, mark watched or reset progress, view progress, and confirm before removing media. The existing direct-file offline download path is preserved; HLS offline downloads are not implemented.
 - Unit tests validate auth URL, progress checks and title decoding; a separate live public search smoke test is attempted in CI. Authenticated sync requires device testing with the user's personal AniList authorization.
+
+## 0.11.0
+- Removed AniList login and API integration; automatically remove any legacy AniList access token from Keychain and client ID from defaults. Local data remains.
+- Stable local episode identity (source + series reference + episode reference + language) independent of stream URL or quality; save episode progress and mark completion at 95%.
+- Saved series watchlist, chronological episode filter, continue to next uncompleted available episode, reopen series through source review, and discovery feed pagination.
+- Native AVFoundation HLS download tasks, persistent system-provided asset locations, progress, cancellation and background task restoration. Only download authorized VOD media. DRM/live streams may fail; downloaded media selection and physical-device offline playback require testing. Direct file downloads remain supported.
+- Existing source compatibility boundaries remain; external publisher-signed proprietary binaries are not automatically executed.

@@ -2,15 +2,18 @@ import SwiftUI
 import AVKit
 import UniformTypeIdentifiers
 import AniChillCore
+import Security
+import Combine
 
 @main
 struct AniChillApp: App {
     @StateObject private var state = AppState()
     @StateObject private var packages = InstalledModuleStore()
-    @StateObject private var aniList = AniListAccount()
+    @UIApplicationDelegateAdaptor(AniChillDelegate.self) private var appDelegate
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(state).environmentObject(packages).environmentObject(aniList).preferredColorScheme(.dark)
+            RootView().environmentObject(state).environmentObject(packages).preferredColorScheme(.dark)
+                .task { await state.restoreDownloads() }
         }
     }
 }
@@ -30,11 +33,12 @@ struct MediaItem: Codable, Identifiable, Hashable {
     var duration: Double?
     var favorite: Bool?
     var manuallyCompleted: Bool?
+    var episode: LocalEpisodeInfo?
+    var lastOpened: Date?
 
     var watchedFraction: Double? {
         if manuallyCompleted == true { return 1 }
-        guard let position, let duration, duration > 0, position.isFinite, duration.isFinite else { return nil }
-        return max(0, min(1, position / duration))
+        return LocalWatch.fraction(position: position, duration: duration)
     }
 }
 
@@ -42,18 +46,31 @@ struct MediaItem: Codable, Identifiable, Hashable {
 final class AppState: ObservableObject {
     @Published var repositories: [SavedRepository] = []
     @Published var media: [MediaItem] = []
+    @Published var watchlist: [LocalWatchTitle] = []
+    @Published var watchedEpisodes: Set<LocalEpisodeKey> = []
     @Published var error: String?
     @Published var importing = false
     @Published var downloading = false
     @Published var active: MediaItem?
     private let defaults = UserDefaults.standard
     private let fm = FileManager.default
+    let hls = OfflineHLSStore.shared
+    private var downloadObservation: AnyCancellable?
 
     init() {
+        // Remove any token previously stored by the optional AniList integration.
+        SecItemDelete([kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.anichill.player.anilist",kSecAttrAccount as String:"access-token"] as CFDictionary)
+        defaults.removeObject(forKey: "anilistClientID")
+        downloadObservation = hls.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        if let data = defaults.data(forKey: "localWatchlist"), let saved = try? JSONDecoder().decode([LocalWatchTitle].self, from: data) { watchlist = saved }
+        if let data = defaults.data(forKey: "watchedEpisodes"), let saved = try? JSONDecoder().decode(Set<LocalEpisodeKey>.self, from: data) { watchedEpisodes = saved }
         if let data = defaults.data(forKey: "repositories"), let saved = try? JSONDecoder().decode([SavedRepository].self, from: data) { repositories = saved }
         if let data = defaults.data(forKey: "media"), let saved = try? JSONDecoder().decode([MediaItem].self, from: data) { media = saved }
     }
+    func restoreDownloads() async { await hls.restore() }
     private func persist() {
+        if let data = try? JSONEncoder().encode(watchlist) { defaults.set(data, forKey: "localWatchlist") }
+        if let data = try? JSONEncoder().encode(watchedEpisodes) { defaults.set(data, forKey: "watchedEpisodes") }
         if let data = try? JSONEncoder().encode(repositories) { defaults.set(data, forKey: "repositories") }
         if let data = try? JSONEncoder().encode(media) { defaults.set(data, forKey: "media") }
     }
@@ -86,18 +103,47 @@ final class AppState: ObservableObject {
     func removeRepository(_ repo: SavedRepository) {
         repositories.removeAll { $0.id == repo.id }; persist()
     }
-    func addMedia(_ input: String, title: String) {
+    func addMedia(_ input: String, title: String, episode: LocalEpisodeInfo? = nil) {
         guard let url = RepositoryParser.httpsURL(input.trimmingCharacters(in: .whitespacesAndNewlines)) else { error = "Enter an HTTPS media URL."; return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let existing = media.first(where: { $0.url == url }) { active = existing; return }
-        let item = MediaItem(title: name.isEmpty ? (url.deletingPathExtension().lastPathComponent.isEmpty ? "Media" : url.deletingPathExtension().lastPathComponent) : name, url: url)
+        let existing = media.firstIndex { item in
+            if let episode { return item.episode?.key == episode.key }
+            return item.episode == nil && item.url == url
+        }
+        if let existing {
+            var item = media.remove(at: existing)
+            item.url = url; item.lastOpened = Date()
+            if let episode { item.episode = episode; item.title = name }
+            media.insert(item, at: 0); persist(); active = item; return
+        }
+        let item = MediaItem(title: name.isEmpty ? (url.deletingPathExtension().lastPathComponent.isEmpty ? "Media" : url.deletingPathExtension().lastPathComponent) : name, url: url, episode: episode, lastOpened: Date())
         media.insert(item, at: 0); persist(); active = item
+    }
+    func open(_ item: MediaItem) {
+        guard let index = media.firstIndex(where: { $0.id == item.id }) else { return }
+        var current = media.remove(at: index); current.lastOpened = Date(); media.insert(current, at: 0); persist(); active = current
+    }
+    func toggleWatchlist(_ item: LocalWatchTitle) {
+        if watchlist.contains(where: { $0.key == item.key }) { watchlist.removeAll { $0.key == item.key } }
+        else { watchlist.insert(item, at: 0) }
+        persist()
+    }
+    func isWatched(_ key: LocalEpisodeKey) -> Bool { watchedEpisodes.contains(key) || media.contains { $0.episode?.key == key && ($0.watchedFraction ?? 0) >= 0.95 } }
+    func markEpisode(_ key: LocalEpisodeKey, watched: Bool) {
+        if watched { watchedEpisodes.insert(key) } else { watchedEpisodes.remove(key) }
+        for index in media.indices where media[index].episode?.key == key {
+            media[index].manuallyCompleted = watched
+            if watched { if let duration = media[index].duration { media[index].position = duration } }
+            else { media[index].position = 0 }
+        }
+        persist()
     }
     func saveProgress(_ id: UUID, position: Double, duration: Double) {
         guard position.isFinite, duration.isFinite, position >= 0, duration > 0,
               let index = media.firstIndex(where: { $0.id == id }) else { return }
         media[index].position = min(position, duration)
         media[index].duration = duration
+        if position / duration >= 0.95, let key = media[index].episode?.key { watchedEpisodes.insert(key) }
         persist()
     }
     func toggleFavorite(_ item: MediaItem) {
@@ -106,12 +152,14 @@ final class AppState: ObservableObject {
     }
     func setWatched(_ item: MediaItem, watched: Bool) {
         guard let index = media.firstIndex(where: { $0.id == item.id }) else { return }
+        if let key = item.episode?.key { markEpisode(key, watched: watched); return }
         media[index].manuallyCompleted = watched
         if watched { if let duration = media[index].duration { media[index].position = duration } }
         else { media[index].position = 0 }
         persist()
     }
     func offlineURL(for item: MediaItem) -> URL? {
+        if let downloaded = hls.offlineURL(item.id) { return downloaded }
         guard let filename = item.localFilename, let folder = try? offlineFolder() else { return nil }
         let url = folder.appendingPathComponent(filename)
         return fm.fileExists(atPath: url.path) ? url : nil
@@ -136,9 +184,11 @@ final class AppState: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
     func download(_ item: MediaItem) async {
-        guard !downloading, offlineURL(for: item) == nil, item.url.scheme == "https" else { return }
+        guard offlineURL(for: item) == nil, item.url.scheme == "https" else { return }
+        if item.url.pathExtension.lowercased() == "m3u8" { hls.start(item); return }
+        guard !downloading else { return }
         let ext = item.url.pathExtension.lowercased()
-        guard ["mp4","mov","m4v"].contains(ext) else { error = "Offline saving currently supports direct MP4, MOV and M4V files only."; return }
+        guard ["mp4","mov","m4v"].contains(ext) else { error = "Offline saving supports direct MP4, MOV, M4V and downloadable HLS VOD."; return }
         downloading = true; defer { downloading = false }
         do {
             let (temp, response) = try await URLSession.shared.download(from: item.url)
@@ -151,6 +201,7 @@ final class AppState: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
     func delete(_ item: MediaItem) {
+        hls.cancelOrDelete(item.id)
         if let local = offlineURL(for: item) { try? fm.removeItem(at: local) }
         media.removeAll { $0.id == item.id }; persist()
     }
@@ -211,7 +262,7 @@ struct HomeView: View {
                             Text("AniChill").font(.system(size: 34, weight: .bold, design: .rounded))
                         }
                         if let recent = state.media.first(where: { ($0.watchedFraction ?? 0) > 0.01 && ($0.watchedFraction ?? 1) < 0.95 }) {
-                            Button { state.active = recent } label: {
+                            Button { state.open(recent) } label: {
                                 GlassPanel {
                                     VStack(alignment: .leading, spacing: 12) {
                                         Label("Continue watching", systemImage: "play.circle.fill").font(.headline).foregroundStyle(.cyan)
@@ -254,7 +305,7 @@ struct HomeView: View {
                         if !state.media.isEmpty {
                             Text("Recent media").font(.title2.bold())
                             ForEach(state.media.prefix(5)) { item in
-                                Button { state.active = item } label: {
+                                Button { state.open(item) } label: {
                                     GlassPanel {
                                         HStack {
                                             Image(systemName: "play.circle").font(.title2).foregroundStyle(.cyan)
@@ -426,7 +477,7 @@ struct LibraryView: View {
         state.media.filter { item in
             guard query.isEmpty || item.title.localizedCaseInsensitiveContains(query) else { return false }
             switch filter {
-            case "Offline": return state.offlineURL(for: item) != nil
+            case "Offline": return state.offlineURL(for: item) != nil || state.hls.isDownloading(item.id) || state.hls.records[item.id]?.failure != nil
             case "Favorites": return item.favorite == true
             case "Watching": return (item.watchedFraction ?? 0) > 0 && (item.watchedFraction ?? 0) < 0.95
             case "Watched": return (item.watchedFraction ?? 0) >= 0.95
@@ -448,6 +499,10 @@ struct LibraryView: View {
                                 }
                             }
                         }
+                        NavigationLink { LocalWatchlistView() } label: {
+                            HStack { Label("Series watchlist", systemImage: "bookmark.fill"); Spacer(); Text("\(state.watchlist.count)").foregroundStyle(.secondary); Image(systemName: "chevron.right") }
+                                .padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+                        }
                         if shown.isEmpty {
                             ContentUnavailableView("No matching media", systemImage: "rectangle.stack", description: Text("Open a link, local file or change your filter."))
                         }
@@ -455,7 +510,7 @@ struct LibraryView: View {
                             GlassPanel {
                                 VStack(alignment: .leading, spacing: 12) {
                                     HStack {
-                                        Button { state.active = item } label: {
+                                        Button { state.open(item) } label: {
                                             HStack {
                                                 Image(systemName: "play.circle.fill").font(.title).foregroundStyle(.cyan)
                                                 VStack(alignment: .leading) {
@@ -470,7 +525,7 @@ struct LibraryView: View {
                                             Button((item.watchedFraction ?? 0) >= 0.95 ? "Reset watch progress" : "Mark watched") {
                                                 state.setWatched(item, watched: (item.watchedFraction ?? 0) < 0.95)
                                             }
-                                            if state.offlineURL(for: item) == nil {
+                                            if state.offlineURL(for: item) == nil && !state.hls.isDownloading(item.id) {
                                                 Button("Save offline") { Task { await state.download(item) } }.disabled(state.downloading)
                                             }
                                             Button("Remove media", role: .destructive) { pendingDelete = item }
@@ -480,7 +535,16 @@ struct LibraryView: View {
                                         ProgressView(value: fraction).tint(.cyan)
                                         Text(fraction >= 0.95 ? "Watched" : "\(Int(fraction * 100))% watched").font(.caption).foregroundStyle(.secondary)
                                     }
-                                    NavigationLink { AniListView(initialTitle: item.title) } label: { Label("Sync anime progress", systemImage: "arrow.triangle.2.circlepath").font(.caption) }
+                                    if let episode = item.episode {
+                                        Text(episode.seriesTitle + " · " + episode.key.language.uppercased()).font(.caption).foregroundStyle(.secondary)
+                                        LocalSeriesNavigation(title: LocalWatchTitle(key: episode.key.title, title: episode.seriesTitle, sourceName: episode.key.title.sourceID, cardID: episode.key.title.reference))
+
+                                    }
+                                    if state.hls.isDownloading(item.id) {
+                                        ProgressView(value: state.hls.fractions[item.id] ?? 0).tint(.cyan)
+                                        Button("Cancel HLS download") { state.hls.cancelOrDelete(item.id) }.font(.caption)
+                                    }
+                                    if let failure = state.hls.records[item.id]?.failure { Text(failure).font(.caption).foregroundStyle(.orange) }
                                 }
                             }
                         }
@@ -497,7 +561,6 @@ struct LibraryView: View {
 }
 
 struct SettingsView: View {
-    @EnvironmentObject private var aniList: AniListAccount
     var body: some View {
         NavigationStack {
             List {
@@ -505,11 +568,9 @@ struct SettingsView: View {
                     LabeledContent("Engine", value: "AVPlayer")
                     LabeledContent("MPV integration", value: "Planned")
                 }
-                Section("Accounts") {
-                    NavigationLink { AniListView() } label: { LabeledContent("AniList sync", value: aniList.connected ? "Connected" : "Not connected") }
-                }
+                Section("Privacy") { Text("Watch progress, favorites and watchlists stay on this device. No account required.").font(.footnote) }
                 Section("About") {
-                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.10.0")
+                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.11.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")

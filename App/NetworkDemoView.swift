@@ -18,6 +18,12 @@ struct NetworkDemoView: View {
     @State private var sections: [ModuleSection] = []
     @State private var variants: [ModuleStreamChoice] = []
     @State private var variantTitle = ""
+    @State private var variantEpisode: LocalEpisodeInfo?
+    @State private var selectedCard: ModuleCard?
+    @State private var reverseEpisodes = false
+    @State private var episodeFilter = ""
+    @State private var feedPages: [String: Int] = [:]
+    @State private var completedFeeds: Set<String> = []
     @State private var variantStream: ModuleStream?
     @State private var details: ModuleDetails?
     @State private var episodes: [ModuleEpisode] = []
@@ -25,6 +31,18 @@ struct NetworkDemoView: View {
     @State private var searched = false
     @State private var failure: String?
 
+    private var sourceID: String { installed?.id ?? NetworkDemo.builtInSourceID }
+    private var titleKey: LocalTitleKey? { selectedCard.map { LocalTitleKey(sourceID: sourceID, reference: $0.href) } }
+    private var watchTitle: LocalWatchTitle? {
+        guard let selectedCard, let titleKey else { return nil }
+        return LocalWatchTitle(key: titleKey, title: details?.title ?? selectedCard.title, sourceName: installed?.manifest.name ?? "AniChill demo", cardID: selectedCard.id)
+    }
+    private func key(_ episode: ModuleEpisode, _ language: String) -> LocalEpisodeKey? {
+        titleKey.map { LocalEpisodeKey(title: $0, reference: episode.href, language: language) }
+    }
+    private func watched(_ episode: ModuleEpisode) -> Bool {
+        ["sub","dub"].contains { language in key(episode, language).map { state.isWatched($0) } ?? false }
+    }
     var body: some View {
         List {
             Section(installed?.manifest.name ?? "Original network source") {
@@ -38,6 +56,9 @@ struct NetworkDemoView: View {
                 Section(section.title) {
                     ForEach(section.items) { card in
                         Button(card.title) { Task { await select(card) } }.disabled(busy)
+                    }
+                    if !completedFeeds.contains(section.id) {
+                        Button("Load more") { Task { await loadMore(section.id) } }.disabled(busy)
                     }
                 }
             }
@@ -57,11 +78,29 @@ struct NetworkDemoView: View {
                 }
             }
             if let details {
-                Section(details.title) { Text(details.description) }
+                Section(details.title) {
+                    Text(details.description)
+                    if let watchTitle {
+                        Button { state.toggleWatchlist(watchTitle) } label: {
+                            Label(state.watchlist.contains(where: { $0.key == watchTitle.key }) ? "Remove from watchlist" : "Add to watchlist", systemImage: "bookmark")
+                        }
+                        let watchedRefs = Set(episodes.filter { watched($0) }.map(\.href))
+                        if let next = LocalWatch.next(episodes, watched: watchedRefs) {
+                            Button { Task { await play(next, language: next.subAvailable ? "sub" : "dub") } } label: {
+                                Label("Continue · Episode \(next.number, specifier: "%g")", systemImage: "play.fill")
+                            }.disabled(busy)
+                        }
+                    }
+                }
                 Section("Episodes") {
-                    ForEach(episodes) { episode in
+                    TextField("Find episode", text: $episodeFilter)
+                    Toggle("Newest first", isOn: $reverseEpisodes)
+                    ForEach(LocalWatch.sorted(episodes, descending: reverseEpisodes).filter { episodeFilter.isEmpty || $0.title.localizedCaseInsensitiveContains(episodeFilter) || String(format: "%g", $0.number).contains(episodeFilter) }) { episode in
                         HStack {
-                            Text(episode.title)
+                            VStack(alignment: .leading) {
+                                Text(episode.title)
+                                if watched(episode) { Label("Watched", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green) }
+                            }
                             Spacer()
                             if episode.subAvailable {
                                 Button("Sub") { Task { await play(episode, language: "sub") } }.buttonStyle(.bordered).disabled(busy)
@@ -69,6 +108,14 @@ struct NetworkDemoView: View {
                             if episode.dubAvailable {
                                 Button("Dub") { Task { await play(episode, language: "dub") } }.buttonStyle(.bordered).disabled(busy)
                             }
+                            Menu {
+                                if let k = key(episode, episode.subAvailable ? "sub" : "dub") {
+                                    Button(watched(episode) ? "Reset watched" : "Mark watched") {
+                                        if watched(episode) { for lang in ["sub","dub"] { if let k = key(episode, lang) { state.markEpisode(k, watched: false) } } }
+                                        else { state.markEpisode(k, watched: true) }
+                                    }
+                                }
+                            } label: { Image(systemName: "ellipsis.circle") }.buttonStyle(.borderless)
                             if !episode.subAvailable && !episode.dubAvailable {
                                 Text("Unavailable").font(.caption).foregroundStyle(.secondary)
                             }
@@ -82,8 +129,7 @@ struct NetworkDemoView: View {
             if !searched {
                 if let initialCard {
                     do {
-                        guard let installed, let grant, packages.sessionGrants[installed.id] == grant else { throw ModuleGrantError.invalid }
-                        let engine = try IsolatedModulePreview(authorizedPackage: packages.load(installed), grant: grant)
+                        let engine = try makeEngine()
                         try await engine.prepare()
                         runtime = engine; cards = [initialCard]; query = initialCard.title; searched = true
                         await select(initialCard)
@@ -95,19 +141,11 @@ struct NetworkDemoView: View {
 
     private func search() async {
         guard !busy else { return }
-        busy = true; failure = nil; details = nil; episodes = []; cards = []; sections = []; variants = []
+        busy = true; failure = nil; details = nil; selectedCard = nil; episodes = []; cards = []; sections = []; variants = []; feedPages = [:]; completedFeeds = []
         defer { busy = false; searched = true }
         runtime = nil
         do {
-            let engine: IsolatedModulePreview
-            if let installed {
-                guard let grant else { throw ModuleGrantError.invalid }
-                engine = try IsolatedModulePreview(authorizedPackage: packages.load(installed), grant: grant)
-            } else {
-                guard let zip = Bundle.main.url(forResource: "anichill-network-demo", withExtension: "zip") else { throw ModuleRuntimeError.unavailable }
-                let package = try ModulePackageInspector.inspect(Data(contentsOf: zip))
-                engine = try IsolatedModulePreview(reviewedFixture: package, pinnedDigest: NetworkDemo.packageDigest, broker: ModuleFetchBroker())
-            }
+            let engine = try makeEngine()
             runtime = engine
             try await engine.prepare()
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && engine.supportsDiscovery {
@@ -120,7 +158,7 @@ struct NetworkDemoView: View {
 
     private func select(_ card: ModuleCard) async {
         guard !busy, let runtime else { return }
-        busy = true; failure = nil; details = nil; episodes = []; variants = []
+        busy = true; failure = nil; details = nil; selectedCard = card; episodes = []; variants = []; episodeFilter = ""
         defer { busy = false }
         do {
             let resolved = try await runtime.details(card.href)
@@ -129,21 +167,47 @@ struct NetworkDemoView: View {
         } catch { failure = SourceFailure.message(stage: "Details or episodes", error: error, transport: runtime.transportIssue) }
     }
 
-    private func open(_ stream: ModuleStream, title: String) async throws {
+    private func makeEngine() throws -> IsolatedModulePreview {
+        if let installed {
+            guard let grant else { throw ModuleGrantError.invalid }
+            return try IsolatedModulePreview(authorizedPackage: packages.load(installed), grant: grant)
+        }
+        guard let zip = Bundle.main.url(forResource: "anichill-network-demo", withExtension: "zip") else { throw ModuleRuntimeError.unavailable }
+        let package = try ModulePackageInspector.inspect(Data(contentsOf: zip))
+        return try IsolatedModulePreview(reviewedFixture: package, pinnedDigest: NetworkDemo.packageDigest, broker: ModuleFetchBroker())
+    }
+
+    private func loadMore(_ id: String) async {
+        guard !busy, let runtime, let sectionIndex = sections.firstIndex(where: { $0.id == id }) else { return }
+        busy = true; failure = nil
+        defer { busy = false }
+        let page = (feedPages[id] ?? 1) + 1
+        do {
+            let feed = try await runtime.discoveryFeed(id, page: page)
+            var seen = Set(sections[sectionIndex].items.map(\.id))
+            let added = feed.items.filter { seen.insert($0.id).inserted }
+            let old = sections[sectionIndex]
+            sections[sectionIndex] = ModuleSection(id: old.id, title: old.title, style: old.style, items: old.items + added)
+            feedPages[id] = page
+            if !feed.hasMore || page >= 20 || added.isEmpty { completedFeeds.insert(id) }
+        } catch { failure = SourceFailure.message(stage: "Load more", error: error, transport: runtime.transportIssue) }
+    }
+
+    private func open(_ stream: ModuleStream, title: String, episode: LocalEpisodeInfo?) async throws {
         let url: URL
         if let grant { url = try await grant.preparePlayback(stream) }
         else {
             guard let approved = ModuleFetchBroker.approvedStream(stream) else { throw ModuleGrantError.unsupportedURL }
             url = approved
         }
-        state.addMedia(url.absoluteString, title: title)
+        state.addMedia(url.absoluteString, title: title, episode: episode)
     }
 
     private func openVariant(_ choice: ModuleStreamChoice) async {
         guard !busy, let selected = variantStream?.selecting(choice) else { return }
         busy = true; failure = nil
         defer { busy = false }
-        do { try await open(selected, title: variantTitle) }
+        do { try await open(selected, title: variantTitle, episode: variantEpisode) }
         catch { failure = SourceFailure.message(stage: "Media validation", error: error) }
     }
 
@@ -152,6 +216,8 @@ struct NetworkDemoView: View {
         busy = true; failure = nil; variants = []
         defer { busy = false }
         do {
+            let info = key(episode, language).map { LocalEpisodeInfo(key: $0, seriesTitle: details?.title ?? selectedCard?.title ?? "Series", episodeTitle: episode.title, number: episode.number) }
+            let title = info.map { $0.seriesTitle + " · " + episode.title } ?? episode.title
             let stream = try await runtime.stream(episode.href, language: language, fresh: true)
             let allowed = stream.choices.filter { choice in
                 guard let selected = stream.selecting(choice) else { return false }
@@ -159,8 +225,8 @@ struct NetworkDemoView: View {
             }
             guard !allowed.isEmpty else { throw ModuleRuntimeError.rejected("No authorized media variant was returned.") }
             if allowed.count == 1, let selected = stream.selecting(allowed[0]) {
-                try await open(selected, title: episode.title)
-            } else { variants = allowed; variantTitle = episode.title; variantStream = stream }
+                try await open(selected, title: title, episode: info)
+            } else { variants = allowed; variantTitle = title; variantStream = stream; variantEpisode = info }
         } catch { failure = SourceFailure.message(stage: "Resolve stream", error: error, transport: runtime.transportIssue) }
     }
 }

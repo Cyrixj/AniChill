@@ -4,6 +4,7 @@ import WebKit
 /// Initial network contract for the bundled fixture. Exact HTTPS URL, GET only,
 /// no credentials, redirects or arbitrary request headers.
 public enum NetworkDemo {
+    public static let builtInSourceID = "anichill.built-in.network"
     public static let catalog = "https://raw.githubusercontent.com/Cyrixj/AniChill/main/Fixtures/network-catalog.json"
     public static let video = "https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-demo.mp4"
     public static let maxBytes = 32 * 1024
