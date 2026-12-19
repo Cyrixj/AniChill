@@ -24,7 +24,7 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         let rules = """
-        [{"trigger":{"url-filter":"^(https?|wss?|file):"},"action":{"type":"block"}}]
+        [{"trigger":{"url-filter":"^http"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ws"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file"},"action":{"type":"block"}}]
         """
         let ruleList: WKContentRuleList = try await withCheckedThrowingContinuation { continuation in
             WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "AniChillOfflinePreview", encodedContentRuleList: rules) { list, error in
