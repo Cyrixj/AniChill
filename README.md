@@ -1,4 +1,4 @@
-# AniChill 0.6.0 — playback and library
+# AniChill 0.7.0 — discovery and module management
 
 An original native media player for iPhone and iPad. Target: iOS 17+, anime,
 movies and TV series, cinematic glass interface, user-supplied module repositories,
@@ -94,3 +94,20 @@ Repository format reference: https://synthetiq.uk/modules/
 - 0.5.0 physical iPhone tests reported successful by the user: launch, motion playback,
   network source playback and Synthetiq repository import. Vendor signatures,
   advanced source compatibility, AniList and HLS offline saving remain outstanding.
+
+## 0.7.0 discovery and module management
+- Video manifest decoder supports contract 2–4; v4 validates identity, release track
+  and capability limits. Compatibility with all external modules is not established.
+- Explicit discovery opt-in, bounded home sections, one-based feed calls and fresh
+  episode resolution. Search remains the fallback on unsupported discovery.
+- Documented alternating quality label/URL shape, validated and filtered through
+  the package grant before offering choices in the source screen.
+- Optional automatic repository checks on opening Sources; exact repository origin
+  is recorded on new installs. Changed versions and republished digests are flagged,
+  not silently installed. Previously saved packages without origin require re-review.
+- Save/revoke authorization inputs bound to exact package digest; signature and consent
+  still checked before each session. Replacing or removing the package clears approval.
+- New signed v4 original discovery module in the public AniChill catalogue; two genuine
+  video resolutions. Install it and load the matching test authorization to try it.
+- No general vendor signature verification, arbitrary API hosts, module HLS, automatic
+  playback failover or AniList sync yet. User confirmed 0.6.0 works on iPhone.

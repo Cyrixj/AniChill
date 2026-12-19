@@ -64,6 +64,21 @@ final class AppState: ObservableObject {
             persist()
         } catch { self.error = error.localizedDescription }
     }
+    func refreshRepositories() async {
+        guard !importing else { return }
+        importing = true; defer { importing = false }
+        let urls = repositories.map(\.url)
+        var failures = 0
+        for url in urls {
+            if Task.isCancelled { break }
+            do {
+                let index = try await RepositoryParser.fetch(url)
+                if let i = repositories.firstIndex(where: { $0.url == url }) { repositories[i].index = index }
+            } catch { failures += 1 }
+        }
+        persist()
+        if failures > 0 { error = "\(failures) repository refresh(es) failed. Existing catalogues were kept." }
+    }
     func removeRepository(_ repo: SavedRepository) {
         repositories.removeAll { $0.id == repo.id }; persist()
     }
@@ -252,6 +267,7 @@ struct SourcesView: View {
     @State private var showingZIP = false
     @State private var address = ""
     @State private var query = ""
+    @AppStorage("autoCheckSources") private var autoCheckSources = false
     var body: some View {
         NavigationStack {
             ZStack {
@@ -291,7 +307,11 @@ struct SourcesView: View {
                             }
                         }
                         if !state.repositories.isEmpty {
-                            TextField("Search video modules", text: $query).textFieldStyle(.roundedBorder)
+                            HStack {
+                                TextField("Search video modules", text: $query).textFieldStyle(.roundedBorder)
+                                Button { Task { await state.refreshRepositories() } } label: { Image(systemName: "arrow.clockwise") }.disabled(state.importing)
+                            }
+                            Toggle("Automatically check for module changes", isOn: $autoCheckSources)
                             ForEach(state.repositories) { repo in
                                 GlassPanel {
                                     VStack(alignment: .leading, spacing: 12) {
@@ -305,12 +325,15 @@ struct SourcesView: View {
                                         ForEach(repo.index.modules.filter { $0.isVideo && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.category.localizedCaseInsensitiveContains(query)) }) { module in
                                             Divider()
                                             NavigationLink {
-                                                ModuleDetail(module: module)
+                                                ModuleDetail(module: module, repositoryURL: repo.url)
                                             } label: {
                                                 HStack(spacing: 12) {
                                                     Image(systemName: "film.stack").font(.title2).foregroundStyle(.cyan).frame(width: 38)
                                                     VStack(alignment: .leading, spacing: 4) {
                                                         Text(module.title).font(.headline).foregroundStyle(.primary)
+                                                        if let status = packages.updateStatus(module, repositoryURL: repo.url), status == .versionChanged || status == .republished {
+                                                            Text(status == .republished ? "Digest changed" : "Version changed").font(.caption.bold()).foregroundStyle(.orange)
+                                                        }
                                                         Text([module.category, module.version, module.presentation?.language].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                                                     }
                                                     Spacer()
@@ -327,6 +350,7 @@ struct SourcesView: View {
                     }.padding(20).frame(maxWidth: 800)
                 }
             }.navigationTitle("Sources")
+            .task { if autoCheckSources { await state.refreshRepositories() } }
             .fileImporter(isPresented: $showingZIP, allowedContentTypes: [.zip]) { result in
                 switch result {
                 case .success(let url): Task { await packages.inspectLocal(url) }
@@ -345,6 +369,7 @@ struct SourcesView: View {
 
 struct ModuleDetail: View {
     let module: ModuleInfo
+    let repositoryURL: String
     @EnvironmentObject private var packages: InstalledModuleStore
     var body: some View {
         List {
@@ -357,9 +382,9 @@ struct ModuleDetail: View {
                 LabeledContent("Runtime", value: "Inactive")
                 if module.packageUrl != nil && module.sha256 != nil {
                     Button {
-                        Task { await packages.inspectRemote(module) }
+                        Task { await packages.inspectRemote(module, repositoryURL: repositoryURL) }
                     } label: {
-                        HStack { if packages.busy { ProgressView() }; Text("Download and inspect") }
+                        HStack { if packages.busy { ProgressView() }; Text(packages.updateStatus(module, repositoryURL: repositoryURL) == .versionChanged ? "Review changed version" : "Download and inspect") }
                     }.disabled(packages.busy)
                 }
             }
@@ -423,7 +448,7 @@ struct SettingsView: View {
                     Text("Account synchronization will be enabled after OAuth setup.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("About") {
-                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.0")
+                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")

@@ -16,6 +16,22 @@
         "language": "English",
         "recommended": true
       }
+    },
+    {
+      "moduleId": "anichill-discovery-demo",
+      "name": "AniChill Discovery Demo",
+      "contentType": "video",
+      "version": "1.0.0",
+      "sha256": "9f99368c9e502193b195ba25d0824de111019286c7bc82022607382f6d9da4a9",
+      "packageUrl": "https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-discovery-demo.zip",
+      "presentation": {
+        "category": "Video",
+        "language": "English",
+        "recommended": true
+      },
+      "compatibility": {
+        "contractVersion": 4
+      }
     }
   ]
 }

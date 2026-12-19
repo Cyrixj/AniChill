@@ -11,6 +11,7 @@ struct InstallReviewView: View {
                     LabeledContent("Name", value: item.manifest.name)
                     LabeledContent("Version", value: item.manifest.moduleVersion)
                     LabeledContent("Origin", value: item.origin)
+                    if let url = item.repositoryURL { Text(url).font(.caption).textSelection(.enabled) }
                     LabeledContent("Hash verification", value: item.catalogueHashMatched ? "Catalogue match" : "Local digest only")
                     LabeledContent("Publisher signature", value: "Not verified")
                     Text(item.sha256).font(.caption.monospaced()).textSelection(.enabled)
@@ -18,7 +19,7 @@ struct InstallReviewView: View {
                 Section {
                     Text("Saving this ZIP will not run its JavaScript. To run it, review a separately signed AniChill authorization and confirm its permissions.")
                     if packages.modules.contains(where: { $0.id == item.id }) {
-                        Text("This replaces the saved package for the same module ID.").foregroundStyle(.orange)
+                        Text("This replaces the saved package for the same module ID; changed bytes require a new approval.").foregroundStyle(.orange)
                     }
                 }
             }

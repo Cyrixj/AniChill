@@ -79,6 +79,9 @@ public enum ModulePackageInspector {
         if let expected {
             if let moduleId = expected.moduleId ?? expected.legacyId, moduleId != manifest.id { throw ModulePackageError.invalidIdentity }
             if let version = expected.version, version != manifest.moduleVersion { throw ModulePackageError.invalidIdentity }
+            if let family = expected.moduleFamilyId, family != manifest.moduleFamilyId { throw ModulePackageError.invalidIdentity }
+            if let identity = expected.moduleIdentity, identity != manifest.moduleIdentity { throw ModulePackageError.invalidIdentity }
+            if let number = expected.moduleIdentityNumber, number != manifest.moduleIdentityNumber { throw ModulePackageError.invalidIdentity }
         }
         let entryPath = root + "/" + (try safeComponents(manifest.config.runtime.entry, directory: false)).joined(separator: "/")
         guard let scriptData = files[entryPath], let script = String(data: scriptData, encoding: .utf8),

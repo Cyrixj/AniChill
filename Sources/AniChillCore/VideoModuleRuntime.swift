@@ -33,25 +33,73 @@ public struct ModuleEpisode: Codable, Identifiable, Equatable {
     public let dubAvailable: Bool
     public var id: String { href }
 }
+public struct ModuleStreamChoice: Equatable, Identifiable {
+    public let label: String
+    public let url: String
+    public var id: String { url }
+}
 public struct ModuleStream: Codable, Equatable {
     public let url: String
     public let streamType: String?
     public let headers: [String: String]?
     public let isLive: Bool?
+    public let streams: [String]?
     public var validatedURL: URL? { RepositoryParser.httpsURL(url) }
 
+    public var choices: [ModuleStreamChoice] {
+        if let streams {
+            return stride(from: 0, to: streams.count, by: 2).map {
+                ModuleStreamChoice(label: streams[$0], url: streams[$0 + 1])
+            }
+        }
+        return [ModuleStreamChoice(label: "Default", url: url)]
+    }
+    public func selecting(_ choice: ModuleStreamChoice) -> ModuleStream? {
+        guard choices.contains(choice) else { return nil }
+        return ModuleStream(url: choice.url, streamType: streamType, headers: headers, isLive: isLive, streams: nil)
+    }
+    private init(url: String, streamType: String?, headers: [String: String]?, isLive: Bool?, streams: [String]?) {
+        self.url = url; self.streamType = streamType; self.headers = headers; self.isLive = isLive; self.streams = streams
+    }
     public init(from decoder: Decoder) throws {
         if let value = try? decoder.singleValueContainer().decode(String.self) {
-            url = value; streamType = nil; headers = nil; isLive = nil
+            url = value; streamType = nil; headers = nil; isLive = nil; streams = nil
         } else {
             let values = try decoder.container(keyedBy: CodingKeys.self)
-            url = try values.decode(String.self, forKey: .url)
+            let alternatives = try values.decodeIfPresent([String].self, forKey: .streams)
+            if let alternatives {
+                guard !alternatives.isEmpty, alternatives.count <= 32, alternatives.count % 2 == 0 else { throw ModuleRuntimeError.invalidResult }
+                var seen = Set<String>()
+                for i in stride(from: 0, to: alternatives.count, by: 2) {
+                    guard !alternatives[i].isEmpty, alternatives[i].count <= 80,
+                          RepositoryParser.httpsURL(alternatives[i + 1]) != nil,
+                          seen.insert(alternatives[i + 1]).inserted else { throw ModuleRuntimeError.invalidResult }
+                }
+            }
+            guard let primary = try values.decodeIfPresent(String.self, forKey: .url) ?? alternatives?[1] else { throw ModuleRuntimeError.invalidResult }
+            url = primary
             streamType = try values.decodeIfPresent(String.self, forKey: .streamType)
             headers = try values.decodeIfPresent([String: String].self, forKey: .headers)
             isLive = try values.decodeIfPresent(Bool.self, forKey: .isLive)
+            streams = alternatives
         }
         guard validatedURL != nil else { throw ModuleRuntimeError.invalidResult }
     }
+}
+
+public struct ModuleDiscovery: Codable, Equatable {
+    public let sections: [ModuleSection]
+}
+public struct ModuleSection: Codable, Equatable, Identifiable {
+    public let id: String
+    public let title: String
+    public let style: String?
+    public let items: [ModuleCard]
+}
+public struct ModuleDiscoveryFeed: Codable, Equatable {
+    public let items: [ModuleCard]
+    public let page: Int
+    public let hasMore: Bool
 }
 
 /// Executes only the built-in, developer-reviewed demo. No external code, filesystem,

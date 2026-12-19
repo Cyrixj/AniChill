@@ -7,6 +7,7 @@ public enum NetworkDemo {
     public static let catalog = "https://raw.githubusercontent.com/Cyrixj/AniChill/main/Fixtures/network-catalog.json"
     public static let video = "https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-demo.mp4"
     public static let maxBytes = 32 * 1024
+    public static let discoveryDigest = "9f99368c9e502193b195ba25d0824de111019286c7bc82022607382f6d9da4a9"
     public static let packageDigest = "9a80f49c50306fbaa5b7130911b6c63464f88a2a64b004651e4cacbce4660f87"
 }
 

@@ -10,6 +10,7 @@ struct ModuleAuthorizationView: View {
     @State private var grant: VerifiedModuleGrant?
     @State private var failure: String?
     @State private var consent = false
+    @State private var saved = false
 
     var body: some View {
         List {
@@ -23,7 +24,7 @@ struct ModuleAuthorizationView: View {
                     .onChange(of: envelope) { _, _ in reset() }
                 Button("Verify authorization", action: verify)
                     .disabled(key.isEmpty || envelope.isEmpty)
-                if item.sha256 == NetworkDemo.packageDigest {
+                if item.sha256 == NetworkDemo.packageDigest || item.sha256 == NetworkDemo.discoveryDigest {
                     Button("Load AniChill test authorization", action: sample)
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
@@ -42,13 +43,25 @@ struct ModuleAuthorizationView: View {
                     Toggle("I trust this publisher and permit these requests", isOn: $consent)
                     NavigationLink("Open approved source") { NetworkDemoView(installed: item, grant: grant) }
                         .disabled(!consent)
-                    Text("Experimental runtime. Approval applies to this session only. Only exact public GitHub raw file URLs are supported.").font(.caption).foregroundStyle(.secondary)
+                    Button(saved ? "Revoke saved approval" : "Remember approval for this package") {
+                        if saved { packages.revokeApproval(item); saved = false; consent = false }
+                        else {
+                            do { try packages.saveApproval(item, key: key, envelope: envelope); saved = true }
+                            catch { failure = error.localizedDescription }
+                        }
+                    }.disabled(!consent && !saved)
+                    Text("Saved permissions apply only to these exact package bytes. Only exact public GitHub raw file URLs are supported.").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }.navigationTitle(item.manifest.name)
+            .task {
+                if let approval = packages.savedApproval(item) {
+                    key = approval.0; envelope = approval.1; saved = true
+                }
+            }
     }
 
-    private func reset() { grant = nil; consent = false; failure = nil }
+    private func reset() { grant = nil; consent = false; failure = nil; saved = packages.savedApproval(item) != nil }
 
     private func verify() {
         reset()
@@ -60,8 +73,9 @@ struct ModuleAuthorizationView: View {
     }
 
     private func sample() {
-        guard let keyURL = Bundle.main.url(forResource: "anichill-demo-publisher", withExtension: "txt"),
-              let grantURL = Bundle.main.url(forResource: "anichill-demo-grant", withExtension: "json"),
+        let prefix = item.sha256 == NetworkDemo.discoveryDigest ? "anichill-discovery" : "anichill-demo"
+        guard let keyURL = Bundle.main.url(forResource: prefix + "-publisher", withExtension: "txt"),
+              let grantURL = Bundle.main.url(forResource: prefix + "-grant", withExtension: "json"),
               let textKey = try? String(contentsOf: keyURL, encoding: .utf8),
               let textGrant = try? String(contentsOf: grantURL, encoding: .utf8) else {
             failure = "Test authorization is missing."; return

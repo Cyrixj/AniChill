@@ -8,6 +8,7 @@ struct InstalledModule: Codable, Identifiable, Equatable {
     let origin: String
     let catalogueHashMatched: Bool
     let installedAt: Date
+    var repositoryURL: String? = nil
     var id: String { manifest.id }
 }
 
@@ -22,6 +23,8 @@ final class InstalledModuleStore: ObservableObject {
     @Published var pending: InstalledModule?
     private var pendingData: Data?
     private let fm = FileManager.default
+    private let defaults = UserDefaults.standard
+    private struct SavedApproval: Codable { let key: String; let envelope: String }
 
     init() {
         do {
@@ -59,19 +62,19 @@ final class InstalledModuleStore: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
-    func inspectRemote(_ module: ModuleInfo) async {
+    func inspectRemote(_ module: ModuleInfo, repositoryURL: String) async {
         guard !busy else { return }
         busy = true; defer { busy = false }
         do {
             let data = try await ModulePackageDownload.fetch(module)
             let inspected = try await Task.detached { try ModulePackageInspector.inspect(data, expected: module) }.value
-            prepare(inspected, data: data, origin: "Repository", hashMatched: true)
+            prepare(inspected, data: data, origin: "Repository", hashMatched: true, repositoryURL: repositoryURL)
         } catch { self.error = error.localizedDescription }
     }
 
-    private func prepare(_ package: InspectedModulePackage, data: Data, origin: String, hashMatched: Bool) {
+    private func prepare(_ package: InspectedModulePackage, data: Data, origin: String, hashMatched: Bool, repositoryURL: String? = nil) {
         pendingData = data
-        pending = InstalledModule(manifest: package.manifest, sha256: package.digest, origin: origin, catalogueHashMatched: hashMatched, installedAt: Date())
+        pending = InstalledModule(manifest: package.manifest, sha256: package.digest, origin: origin, catalogueHashMatched: hashMatched, installedAt: Date(), repositoryURL: repositoryURL)
     }
 
     func cancelPending() { pending = nil; pendingData = nil }
@@ -88,9 +91,30 @@ final class InstalledModuleStore: ObservableObject {
             try persist(updated.sorted { $0.manifest.name.localizedCaseInsensitiveCompare($1.manifest.name) == .orderedAscending })
             if let previous, previous.sha256 != item.sha256, !modules.contains(where: { $0.sha256 == previous.sha256 }) {
                 try? fm.removeItem(at: folder.appendingPathComponent(previous.sha256 + ".zip"))
+                revokeApproval(previous)
             }
             cancelPending()
         } catch { self.error = error.localizedDescription }
+    }
+
+    func saveApproval(_ item: InstalledModule, key: String, envelope: String) throws {
+        guard let bytes = Data(base64Encoded: key.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw ModuleGrantError.invalid }
+        let package = try load(item)
+        _ = try VerifiedModuleGrant.verify(Data(envelope.utf8), trustedKey: bytes, manifest: package.manifest, digest: package.digest)
+        defaults.set(try JSONEncoder().encode(SavedApproval(key: key, envelope: envelope)), forKey: "moduleApproval." + item.sha256)
+    }
+
+    func savedApproval(_ item: InstalledModule) -> (String, String)? {
+        guard let data = defaults.data(forKey: "moduleApproval." + item.sha256),
+              let approval = try? JSONDecoder().decode(SavedApproval.self, from: data) else { return nil }
+        return (approval.key, approval.envelope)
+    }
+
+    func revokeApproval(_ item: InstalledModule) { defaults.removeObject(forKey: "moduleApproval." + item.sha256) }
+
+    func updateStatus(_ candidate: ModuleInfo, repositoryURL: String) -> ModuleUpdateStatus? {
+        guard let item = modules.first(where: { $0.id == candidate.id }) else { return nil }
+        return ModuleUpdateStatus.compare(id: item.id, version: item.manifest.moduleVersion, digest: item.sha256, repositoryURL: item.repositoryURL, candidate: candidate, candidateRepository: repositoryURL)
     }
 
     func load(_ item: InstalledModule) throws -> InspectedModulePackage {
@@ -107,6 +131,7 @@ final class InstalledModuleStore: ObservableObject {
     func remove(_ item: InstalledModule) {
         do {
             try persist(modules.filter { $0.id != item.id })
+            revokeApproval(item)
             if !modules.contains(where: { $0.sha256 == item.sha256 }) {
                 try? fm.removeItem(at: directory().appendingPathComponent(item.sha256 + ".zip"))
             }

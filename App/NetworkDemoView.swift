@@ -14,6 +14,9 @@ struct NetworkDemoView: View {
     @State private var runtime: IsolatedModulePreview?
     @State private var query = "motion"
     @State private var cards: [ModuleCard] = []
+    @State private var sections: [ModuleSection] = []
+    @State private var variants: [ModuleStreamChoice] = []
+    @State private var variantTitle = ""
     @State private var details: ModuleDetails?
     @State private var episodes: [ModuleEpisode] = []
     @State private var busy = false
@@ -29,11 +32,27 @@ struct NetworkDemoView: View {
                 if busy { ProgressView() }
                 if let failure { Text(failure).foregroundStyle(.red) }
             }
+            ForEach(sections) { section in
+                Section(section.title) {
+                    ForEach(section.items) { card in
+                        Button(card.title) { Task { await select(card) } }.disabled(busy)
+                    }
+                }
+            }
             Section("Results") {
                 ForEach(cards) { card in
                     Button(card.title) { Task { await select(card) } }.disabled(busy)
                 }
-                if searched && cards.isEmpty { Text("No results").foregroundStyle(.secondary) }
+                if searched && cards.isEmpty && sections.isEmpty { Text("No results").foregroundStyle(.secondary) }
+            }
+            if !variants.isEmpty {
+                Section("Select quality") {
+                    ForEach(variants) { variant in
+                        Button(variant.label) {
+                            state.addMedia(variant.url, title: variantTitle)
+                        }
+                    }
+                }
             }
             if let details {
                 Section(details.title) { Text(details.description) }
@@ -62,7 +81,7 @@ struct NetworkDemoView: View {
 
     private func search() async {
         guard !busy else { return }
-        busy = true; failure = nil; details = nil; episodes = []; cards = []
+        busy = true; failure = nil; details = nil; episodes = []; cards = []; sections = []; variants = []
         defer { busy = false; searched = true }
         do {
             let engine: IsolatedModulePreview
@@ -75,14 +94,17 @@ struct NetworkDemoView: View {
                 engine = try IsolatedModulePreview(reviewedFixture: package, pinnedDigest: NetworkDemo.packageDigest, broker: ModuleFetchBroker())
             }
             try await engine.prepare()
-            cards = try await engine.search(query)
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && engine.supportsDiscovery {
+                do { sections = try await engine.discoveryHome().sections }
+                catch { cards = try await engine.search(query) }
+            } else { cards = try await engine.search(query) }
             runtime = engine
         } catch { runtime = nil; failure = error.localizedDescription }
     }
 
     private func select(_ card: ModuleCard) async {
         guard !busy, let runtime else { return }
-        busy = true; failure = nil; details = nil; episodes = []
+        busy = true; failure = nil; details = nil; episodes = []; variants = []
         defer { busy = false }
         do {
             let resolved = try await runtime.details(card.href)
@@ -93,12 +115,17 @@ struct NetworkDemoView: View {
 
     private func play(_ episode: ModuleEpisode, language: String) async {
         guard !busy, let runtime else { return }
-        busy = true; failure = nil
+        busy = true; failure = nil; variants = []
         defer { busy = false }
         do {
-            let stream = try await runtime.stream(episode.href, language: language)
-            guard let url = (grant == nil ? ModuleFetchBroker.approvedStream(stream) : grant?.approvedStream(stream)) else { throw ModuleRuntimeError.invalidResult }
-            state.addMedia(url.absoluteString, title: episode.title)
+            let stream = try await runtime.stream(episode.href, language: language, fresh: true)
+            let allowed = stream.choices.filter { choice in
+                guard let selected = stream.selecting(choice) else { return false }
+                return (grant == nil ? ModuleFetchBroker.approvedStream(selected) : grant?.approvedStream(selected)) != nil
+            }
+            guard !allowed.isEmpty else { throw ModuleRuntimeError.rejected("No authorized media variant was returned.") }
+            if allowed.count == 1 { state.addMedia(allowed[0].url, title: episode.title) }
+            else { variants = allowed; variantTitle = episode.title }
         } catch { failure = error.localizedDescription }
     }
 }

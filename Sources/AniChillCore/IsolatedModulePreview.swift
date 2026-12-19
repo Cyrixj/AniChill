@@ -7,6 +7,7 @@ import WebKit
 @MainActor
 public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     private let source: String
+    public let supportsDiscovery: Bool
     private let broker: ModuleFetchBroker?
     private var webView: WKWebView?
     private var navigation: CheckedContinuation<Void, Error>?
@@ -16,6 +17,7 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     public init(reviewedFixture: InspectedModulePackage, pinnedDigest: String, broker: ModuleFetchBroker? = nil) throws {
         guard reviewedFixture.digest == pinnedDigest else { throw PackageIntegrityError.digestMismatch }
         self.source = reviewedFixture.script
+        self.supportsDiscovery = reviewedFixture.manifest.supportsDiscovery
         self.broker = broker
         super.init()
     }
@@ -65,11 +67,24 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     public func episodes(_ ref: String) async throws -> [ModuleEpisode] {
         try await invoke("extractEpisodes", arguments: [ref])
     }
-    public func stream(_ ref: String, language: String) async throws -> ModuleStream {
-        try await invoke("extractStreamUrl", arguments: [ref, language])
+    public func stream(_ ref: String, language: String, fresh: Bool = false) async throws -> ModuleStream {
+        try await invoke("extractStreamUrl", arguments: [ref, language, fresh])
+    }
+    public func discoveryHome() async throws -> ModuleDiscovery {
+        guard supportsDiscovery else { throw ModuleRuntimeError.missingHandler }
+        let result: ModuleDiscovery = try await invoke("discoveryHome", arguments: [])
+        guard result.sections.count <= 12, Set(result.sections.map(\.id)).count == result.sections.count,
+              result.sections.allSatisfy({ $0.items.count <= 30 && Set($0.items.map(\.id)).count == $0.items.count }) else { throw ModuleRuntimeError.invalidResult }
+        return result
+    }
+    public func discoveryFeed(_ id: String, page: Int) async throws -> ModuleDiscoveryFeed {
+        guard supportsDiscovery, (1...100).contains(page) else { throw ModuleRuntimeError.invalidResult }
+        let result: ModuleDiscoveryFeed = try await invoke("discoveryFeed", arguments: [id, page])
+        guard result.page == page, result.items.count <= 50 else { throw ModuleRuntimeError.invalidResult }
+        return result
     }
 
-    private func invoke<T: Decodable>(_ handler: String, arguments: [String]) async throws -> T {
+    private func invoke<T: Decodable>(_ handler: String, arguments: [Any]) async throws -> T {
         guard let view = webView, pending == nil, navigation == nil else { throw ModuleRuntimeError.unavailable }
         let script = (broker == nil ? "" : ModuleFetchBroker.shim + "\n") + source + """
 
