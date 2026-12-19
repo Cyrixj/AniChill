@@ -285,7 +285,7 @@ struct SourcesView: View {
                                 } label: {
                                     HStack { if state.importing { ProgressView() }; Text("Import catalogue") }.frame(maxWidth: .infinity)
                                 }.buttonStyle(.borderedProminent).disabled(state.importing || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                Text("Inspect and save video modules. Open a saved module to review a signed runtime authorization.").font(.footnote).foregroundStyle(.secondary)
+                                Text("Inspect and save video modules. Open a saved module to review code and permissions or a signed publisher authorization.").font(.footnote).foregroundStyle(.secondary)
                                 Button { showingZIP = true } label: { Label("Import module ZIP", systemImage: "doc.zipper") }.buttonStyle(.bordered).disabled(packages.busy)
                             }
                         }

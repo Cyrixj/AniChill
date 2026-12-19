@@ -5,7 +5,7 @@ import Foundation
 public enum HLSFixture {
     public static let previewURL = "https://raw.githubusercontent.com/Cyrixj/AniChill/main/Fixtures/hls/master.m3u8"
 
-    public static let moduleDigest = "78d1c9f6b6b3f1bfcb921fd611a9d930df43c8bce9ec2f34db9267d7472f5194"
+    public static let moduleDigest = "85946edbfe536f8c47a355189ff9d0c1b40521213da822ebcb903d803e386fa3"
     public static let moduleBase = "https://raw.githubusercontent.com/Cyrixj/AniChill/3a256ba48fdeae50c0c480aaaf70e86af341c17c/Fixtures/"
     public static let moduleMetadata = moduleBase + "network-catalog.json"
     public static let moduleMedia = ["master.m3u8", "captions.m3u8", "motion.m3u8", "captions.vtt", "motion-00.ts", "motion-01.ts", "motion-02.ts"].map { moduleBase + "hls/" + $0 }
