@@ -19,6 +19,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Se
 @MainActor
 public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply {
     private let grant: VerifiedModuleGrant?
+    private static let acceptedTypes: Set<String> = ["application/json", "text/html", "text/plain", "*/*", "application/json, text/plain, */*"]
     private var calls = 0
     private var inFlight = false
 
@@ -39,7 +40,8 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         guard message.frameInfo.isMainFrame, let request = message.body as? [String: Any],
               let url = request["url"] as? String, let method = request["method"] as? String,
               (grant?.permits(url: url, method: method) ?? Self.permits(url: url, method: method)), let headers = request["headers"] as? [String: String],
-              headers.allSatisfy({ $0.key.lowercased() == "accept" && $0.value == "application/json" }),
+              headers.allSatisfy({ $0.key.lowercased() == "accept" && Self.acceptedTypes.contains($0.value) }),
+              headers.count <= 1,
               request["hasBody"] as? Bool == false, !inFlight, calls < 24 else {
             replyHandler(nil, "Module request denied by network permissions or quota.")
             return
@@ -49,7 +51,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         let limit = max(1, min(hint, NetworkDemo.maxBytes))
         Task { @MainActor in
             defer { inFlight = false }
-            do { replyHandler(try await Self.fetchApproved(url: url, limit: limit), nil) }
+            do { replyHandler(try await Self.fetchApproved(url: url, limit: limit, accept: headers.values.first ?? "application/json"), nil) }
             catch { replyHandler(["status": 0, "ok": false, "error": "Source transport failed"], nil) }
         }
     }
@@ -58,7 +60,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         try await fetchApproved(url: NetworkDemo.catalog, limit: limit)
     }
 
-    private static func fetchApproved(url: String, limit: Int) async throws -> [String: Any] {
+    private static func fetchApproved(url: String, limit: Int, accept: String = "application/json") async throws -> [String: Any] {
         guard let endpoint = URL(string: url) else { throw ModuleRuntimeError.invalidResult }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -70,7 +72,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: endpoint)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.url == endpoint else { throw ModuleRuntimeError.invalidResult }
         let maximum = max(1, min(limit, NetworkDemo.maxBytes))

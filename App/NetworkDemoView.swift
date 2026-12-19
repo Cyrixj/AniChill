@@ -39,11 +39,19 @@ struct NetworkDemoView: View {
                 Section(details.title) { Text(details.description) }
                 Section("Episodes") {
                     ForEach(episodes) { episode in
-                        Button {
-                            Task { await play(episode) }
-                        } label: {
-                            Label(episode.title, systemImage: "play.circle")
-                        }.disabled(busy)
+                        HStack {
+                            Text(episode.title)
+                            Spacer()
+                            if episode.subAvailable {
+                                Button("Sub") { Task { await play(episode, language: "sub") } }.buttonStyle(.bordered).disabled(busy)
+                            }
+                            if episode.dubAvailable {
+                                Button("Dub") { Task { await play(episode, language: "dub") } }.buttonStyle(.bordered).disabled(busy)
+                            }
+                            if !episode.subAvailable && !episode.dubAvailable {
+                                Text("Unavailable").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
             }
@@ -83,12 +91,12 @@ struct NetworkDemoView: View {
         } catch { failure = error.localizedDescription }
     }
 
-    private func play(_ episode: ModuleEpisode) async {
+    private func play(_ episode: ModuleEpisode, language: String) async {
         guard !busy, let runtime else { return }
         busy = true; failure = nil
         defer { busy = false }
         do {
-            let stream = try await runtime.stream(episode.href, language: "sub")
+            let stream = try await runtime.stream(episode.href, language: language)
             guard let url = (grant == nil ? ModuleFetchBroker.approvedStream(stream) : grant?.approvedStream(stream)) else { throw ModuleRuntimeError.invalidResult }
             state.addMedia(url.absoluteString, title: episode.title)
         } catch { failure = error.localizedDescription }

@@ -25,6 +25,13 @@ struct MediaItem: Codable, Identifiable, Hashable {
     var title: String
     var url: URL
     var localFilename: String?
+    var position: Double?
+    var duration: Double?
+
+    var watchedFraction: Double? {
+        guard let position, let duration, duration > 0, position.isFinite, duration.isFinite else { return nil }
+        return max(0, min(1, position / duration))
+    }
 }
 
 @MainActor
@@ -63,8 +70,16 @@ final class AppState: ObservableObject {
     func addMedia(_ input: String, title: String) {
         guard let url = RepositoryParser.httpsURL(input.trimmingCharacters(in: .whitespacesAndNewlines)) else { error = "Enter an HTTPS media URL."; return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing = media.first(where: { $0.url == url }) { active = existing; return }
         let item = MediaItem(title: name.isEmpty ? (url.deletingPathExtension().lastPathComponent.isEmpty ? "Media" : url.deletingPathExtension().lastPathComponent) : name, url: url)
         media.insert(item, at: 0); persist(); active = item
+    }
+    func saveProgress(_ id: UUID, position: Double, duration: Double) {
+        guard position.isFinite, duration.isFinite, position >= 0, duration > 0,
+              let index = media.firstIndex(where: { $0.id == id }) else { return }
+        media[index].position = min(position, duration)
+        media[index].duration = duration
+        persist()
     }
     func offlineURL(for item: MediaItem) -> URL? {
         guard let filename = item.localFilename, let folder = try? offlineFolder() else { return nil }
@@ -141,7 +156,7 @@ struct RootView: View {
         }
         .tint(.cyan)
         .sheet(item: $state.active) { item in
-            PlaybackView(item: item, playbackURL: state.offlineURL(for: item) ?? item.url)
+            PlaybackView(item: item, playbackURL: state.offlineURL(for: item) ?? item.url).environmentObject(state)
         }
         .alert("AniChill", isPresented: Binding(get: { state.error != nil }, set: { if !$0 { state.error = nil } })) {
             Button("OK", role: .cancel) { state.error = nil }
@@ -164,19 +179,36 @@ struct HomeView: View {
                             Image(systemName: "play.circle.fill").font(.system(size: 34)).foregroundStyle(.cyan)
                             Text("AniChill").font(.system(size: 34, weight: .bold, design: .rounded))
                         }
-                        NavigationLink { DemoModuleView() } label: {
-                            GlassPanel {
-                                HStack(spacing: 14) {
-                                    Image(systemName: "play.rectangle.fill").font(.system(size: 34)).foregroundStyle(.cyan)
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text("Motion demo").font(.title2.bold()).foregroundStyle(.primary)
-                                        Text("Test module discovery and playback").font(.caption).foregroundStyle(.secondary)
+                        if let recent = state.media.first(where: { ($0.watchedFraction ?? 0) > 0.01 && ($0.watchedFraction ?? 1) < 0.95 }) {
+                            Button { state.active = recent } label: {
+                                GlassPanel {
+                                    VStack(alignment: .leading, spacing: 12) {
+                                        Label("Continue watching", systemImage: "play.circle.fill").font(.headline).foregroundStyle(.cyan)
+                                        Text(recent.title).font(.title2.bold()).foregroundStyle(.primary)
+                                        ProgressView(value: recent.watchedFraction ?? 0).tint(.cyan)
                                     }
-                                    Spacer()
-                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
                                 }
-                            }
-                        }.buttonStyle(.plain)
+                            }.buttonStyle(.plain)
+                        }
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Discover AniChill").font(.title2.bold())
+                            NavigationLink { DemoModuleView() } label: {
+                                ZStack(alignment: .bottomLeading) {
+                                    Image("anichill-motion").resizable().scaledToFill()
+                                        .frame(height: 190).clipped()
+                                    LinearGradient(colors: [.clear, .black.opacity(0.9)], startPoint: .center, endPoint: .bottom)
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text("Motion demo").font(.title2.bold())
+                                        Label("Play original preview", systemImage: "play.circle.fill").font(.subheadline.bold())
+                                    }.padding(18).foregroundStyle(.white)
+                                }.clipShape(RoundedRectangle(cornerRadius: 24))
+                            }.buttonStyle(.plain)
+                            Button {
+                                state.addMedia(HLSFixture.previewURL, title: "HLS motion preview")
+                            } label: {
+                                GlassPanel { Label("Play HLS test stream", systemImage: "waveform.path").font(.headline) }
+                            }.buttonStyle(.plain)
+                        }
                         GlassPanel {
                             VStack(alignment: .leading, spacing: 14) {
                                 Label("Open media", systemImage: "play.rectangle").font(.title2.bold())
@@ -391,30 +423,10 @@ struct SettingsView: View {
                     Text("Account synchronization will be enabled after OAuth setup.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("About") {
-                    LabeledContent("AniChill", value: "0.3.0")
+                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")
         }
-    }
-}
-
-struct PlaybackView: View {
-    let item: MediaItem
-    let playbackURL: URL
-    @Environment(\.dismiss) private var dismiss
-    @State private var player: AVPlayer?
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(item.title).font(.headline).lineLimit(1)
-                Spacer()
-                Button("Done") { dismiss() }
-            }.padding()
-            if let player { VideoPlayer(player: player).ignoresSafeArea(edges: .bottom) }
-            else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-        }.background(.black)
-            .onAppear { let instance = AVPlayer(url: playbackURL); player = instance; instance.play() }
-            .onDisappear { player?.pause(); player = nil }
     }
 }

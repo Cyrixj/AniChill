@@ -1,4 +1,4 @@
-# AniChill 0.5.0 — signed module authorization
+# AniChill 0.6.0 — playback and library
 
 An original native media player for iPhone and iPad. Target: iOS 17+, anime,
 movies and TV series, cinematic glass interface, user-supplied module repositories,
@@ -80,3 +80,17 @@ Repository format reference: https://synthetiq.uk/modules/
 - Third-party reviewed packages can use the same workflow with an independently trusted P-256 public key (base64 uncompressed X9.63) and AniChill v1 grant JSON. The envelope contains base64 payload bytes and base64 raw 64-byte ECDSA signature (r||s); the signature covers the exact decoded UTF-8 JSON bytes. See the sample grant and core decoder. Payload binds version 1, moduleId, moduleVersion, sha256, metadataURLs and mediaURLs.
 - The bundled test publisher key is only for the fixture; the private key was not retained. No vendor signature verification is claimed. No automatic activation. Only exact raw.githubusercontent.com HTTPS file URLs, GET metadata, direct MP4, no custom headers/redirects for metadata. Consent is session-only. Native playback redirects are not yet independently verified. This is not a production sandbox or general Synthetiq runtime.
 - CI checks wrong signer, modified payload, changed digest, URL denial, and installed package execution against the original public catalogue.
+
+## 0.6.0 playback and library
+- Redesigned home preview with original motion artwork, resume card and direct media.
+- Playback session exposes status, retry, measured bitrate when available, speed control,
+  native embedded audio and subtitle selection; saves resume progress for library media.
+- Source episode controls honor sub/dub availability. Metadata GET bridge accepts a
+  small set of standard Accept values; grant URL restrictions are unchanged.
+- Original unencrypted HLS test stream with H.264/AAC and WebVTT subtitles in Fixtures/hls.
+  Direct user-selected HTTPS HLS uses AVPlayer; CI compares live playlists, captions
+  and MPEG-TS segments against the originals. Physical device playback is not CI-tested.
+  Signed module HLS remains disabled until child request authorization is implemented.
+- 0.5.0 physical iPhone tests reported successful by the user: launch, motion playback,
+  network source playback and Synthetiq repository import. Vendor signatures,
+  advanced source compatibility, AniList and HLS offline saving remain outstanding.
