@@ -1,0 +1,121 @@
+import Foundation
+import WebKit
+
+/// Experimental offline execution for a reviewed fixture only. This does not enable
+/// repository modules, does not expose fetchv2, and has no host message handlers.
+/// A WebKit content process and nonpersistent data store are used for isolation, but
+/// an external-source security audit and fetch permissions are still needed.
+@MainActor
+public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
+    private let source: String
+    private var webView: WKWebView?
+    private var navigation: CheckedContinuation<Void, Error>?
+    private var pending: CheckedContinuation<String, Error>?
+    private var deadline: Task<Void, Never>?
+
+    public init(reviewedFixture: InspectedModulePackage, pinnedDigest: String) throws {
+        guard reviewedFixture.digest == pinnedDigest else { throw PackageIntegrityError.digestMismatch }
+        self.source = reviewedFixture.script
+        super.init()
+    }
+
+    public func prepare() async throws {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let rules = """
+        [{"trigger":{"url-filter":"^(https?|wss?|file):"},"action":{"type":"block"}}]
+        """
+        let ruleList: WKContentRuleList = try await withCheckedThrowingContinuation { continuation in
+            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "AniChillOfflinePreview", encodedContentRuleList: rules) { list, error in
+                if let list { continuation.resume(returning: list) }
+                else { continuation.resume(throwing: error ?? ModuleRuntimeError.unavailable) }
+            }
+        }
+        config.userContentController.add(ruleList)
+        let view = WKWebView(frame: .zero, configuration: config)
+        webView = view
+        view.navigationDelegate = self
+        try await withCheckedThrowingContinuation { continuation in
+            navigation = continuation
+            deadline = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.finishNavigation(ModuleRuntimeError.rejected("Preview initialization timed out."))
+            }
+            let html = """
+            <!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"><title>AniChill offline preview</title>
+            """
+            view.loadHTMLString(html, baseURL: nil)
+        }
+    }
+    public func search(_ query: String) async throws -> [ModuleCard] {
+        try await invoke("searchResults", arguments: [String(query.prefix(200))])
+    }
+    public func details(_ ref: String) async throws -> ModuleDetails {
+        try await invoke("extractDetails", arguments: [ref])
+    }
+    public func episodes(_ ref: String) async throws -> [ModuleEpisode] {
+        try await invoke("extractEpisodes", arguments: [ref])
+    }
+    public func stream(_ ref: String, language: String) async throws -> ModuleStream {
+        try await invoke("extractStreamUrl", arguments: [ref, language])
+    }
+
+    private func invoke<T: Decodable>(_ handler: String, arguments: [String]) async throws -> T {
+        guard let view = webView, pending == nil, navigation == nil else { throw ModuleRuntimeError.unavailable }
+        let script = source + """
+
+        ;if (typeof globalThis[handler] !== "function") throw new Error("Missing handler");
+        const result = await globalThis[handler](...inputs);
+        const serialized = JSON.stringify(result);
+        if (typeof serialized !== "string" || serialized.length > 131072) throw new Error("Invalid result");
+        return serialized;
+        """
+        let json: String = try await withCheckedThrowingContinuation { continuation in
+            pending = continuation
+            deadline = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.finishCall(.failure(ModuleRuntimeError.rejected("Preview handler timed out.")))
+                self?.webView?.stopLoading()
+                self?.webView = nil
+            }
+            view.callAsyncJavaScript(script, arguments: ["handler": handler, "inputs": arguments], in: nil, in: .defaultClient) { [weak self] result in
+                switch result {
+                case .success(let value):
+                    if let json = value as? String, json.utf8.count <= 128 * 1024 {
+                        self?.finishCall(.success(json))
+                    } else { self?.finishCall(.failure(ModuleRuntimeError.invalidResult)) }
+                case .failure(let error): self?.finishCall(.failure(error))
+                }
+            }
+        }
+        return try JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+
+    private func finishNavigation(_ error: Error?) {
+        guard let continuation = navigation else { return }
+        navigation = nil
+        deadline?.cancel(); deadline = nil
+        if let error { continuation.resume(throwing: error); webView?.stopLoading(); webView = nil }
+        else { continuation.resume() }
+    }
+    private func finishCall(_ result: Result<String, Error>) {
+        guard let continuation = pending else { return }
+        pending = nil
+        deadline?.cancel(); deadline = nil
+        continuation.resume(with: result)
+    }
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finishNavigation(nil) }
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finishNavigation(error) }
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finishNavigation(error) }
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finishNavigation(ModuleRuntimeError.unavailable)
+        finishCall(.failure(ModuleRuntimeError.unavailable))
+        self.webView = nil
+    }
+    public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(action.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
+    }
+}

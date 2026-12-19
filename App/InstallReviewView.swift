@@ -1,0 +1,36 @@
+import SwiftUI
+
+struct InstallReviewView: View {
+    let item: InstalledModule
+    @EnvironmentObject private var packages: InstalledModuleStore
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Package") {
+                    LabeledContent("Name", value: item.manifest.name)
+                    LabeledContent("Version", value: item.manifest.moduleVersion)
+                    LabeledContent("Origin", value: item.origin)
+                    LabeledContent("Hash verification", value: item.catalogueHashMatched ? "Catalogue match" : "Local digest only")
+                    LabeledContent("Publisher signature", value: "Not verified")
+                    Text(item.sha256).font(.caption.monospaced()).textSelection(.enabled)
+                }
+                Section {
+                    Text("Saving this ZIP will not run its JavaScript. Publisher trust and external runtime compatibility have not been verified.")
+                    if packages.modules.contains(where: { $0.id == item.id }) {
+                        Text("This replaces the saved package for the same module ID.").foregroundStyle(.orange)
+                    }
+                }
+            }
+            .navigationTitle("Review module")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { packages.cancelPending() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save inactive") { packages.confirmPending() }
+                }
+            }
+        }
+    }
+}

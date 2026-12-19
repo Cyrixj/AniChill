@@ -1,0 +1,83 @@
+import Foundation
+import XCTest
+import ZIPFoundation
+@testable import AniChillCore
+
+final class ModulePackageTests: XCTestCase {
+    private let manifest = """
+    {"id":"test-video","name":"Test Video","contentType":"video","contractVersion":3,"moduleVersion":"1.0.0","config":{"runtime":{"mode":"local","entry":"index.js"}}}
+    """
+    private let script = "globalThis.searchResults = async () => [];"
+    private func zip(_ entries: [(String, String)]) throws -> Data {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let archive = try Archive(url: url, accessMode: .create)
+        for (path, value) in entries {
+            let bytes = Data(value.utf8)
+            try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(bytes.count), compressionMethod: .deflate, provider: { position, size in
+                bytes.subdata(in: Int(position)..<(Int(position) + size))
+            })
+        }
+        return try Data(contentsOf: url)
+    }
+    func testValidArchiveAndDigest() throws {
+        let data = try zip([("video/module.json", manifest), ("video/index.js", script)])
+        let item = try ModulePackageInspector.inspect(data)
+        XCTAssertEqual(item.manifest.id, "test-video")
+        XCTAssertEqual(item.script, script)
+        XCTAssertEqual(item.digest, PackageIntegrity.sha256(data))
+    }
+    func testHashAndIdentityMatches() throws {
+        let data = try zip([("video/module.json", manifest), ("video/index.js", script)])
+        let expected = try JSONDecoder().decode(ModuleInfo.self, from: Data("""
+        {"moduleId":"test-video","version":"1.0.0","sha256":"\(PackageIntegrity.sha256(data))"}
+        """.utf8))
+        XCTAssertNoThrow(try ModulePackageInspector.inspect(data, expected: expected))
+        let wrong = try JSONDecoder().decode(ModuleInfo.self, from: Data("""
+        {"moduleId":"other","version":"1.0.0","sha256":"\(PackageIntegrity.sha256(data))"}
+        """.utf8))
+        XCTAssertThrowsError(try ModulePackageInspector.inspect(data, expected: wrong))
+    }
+    func testRejectBadHash() throws {
+        let data = try zip([("video/module.json", manifest), ("video/index.js", script)])
+        let expected = try JSONDecoder().decode(ModuleInfo.self, from: Data("""
+        {"moduleId":"test-video","sha256":"\(String(repeating:"0",count:64))"}
+        """.utf8))
+        XCTAssertThrowsError(try ModulePackageInspector.inspect(data, expected: expected))
+    }
+    func testRejectMissingEntry() throws {
+        XCTAssertThrowsError(try ModulePackageInspector.inspect(try zip([("video/module.json", manifest)])))
+    }
+    func testRejectUnexpectedExecutable() throws {
+        XCTAssertThrowsError(try ModulePackageInspector.inspect(try zip([("video/module.json", manifest), ("video/index.js", script), ("video/binary.dylib", "x")])))
+    }
+    func testRejectMultipleManifests() throws {
+        XCTAssertThrowsError(try ModulePackageInspector.inspect(try zip([("video/module.json", manifest), ("video/again.json", manifest), ("video/index.js", script)])))
+    }
+    func testRejectMultipleRoots() throws {
+        XCTAssertThrowsError(try ModulePackageInspector.inspect(try zip([("video/module.json", manifest), ("other/index.js", script)])))
+    }
+    func testRejectTraversal() throws {
+        XCTAssertThrowsError(try ModulePackageInspector.inspect(try zip([("video/module.json", manifest), ("video/../index.js", script)])))
+    }
+    func testRejectCaseDuplicate() throws {
+        XCTAssertThrowsError(try ModulePackageInspector.inspect(try zip([("video/module.json", manifest), ("video/index.js", script), ("video/INDEX.js", script)])))
+    }
+    func testRejectInvalidZip() {
+        XCTAssertThrowsError(try ModulePackageInspector.inspect(Data("not a zip".utf8)))
+    }
+    func testAsyncWebKitPreviewWhenRequested() async throws {
+        guard let path = ProcessInfo.processInfo.environment["ANICHILL_ASYNC_FIXTURE"] else { throw XCTSkip("WebKit fixture not provided") }
+        let item = try ModulePackageInspector.inspect(Data(contentsOf: URL(fileURLWithPath: path)))
+        let runtime = try await IsolatedModulePreview(reviewedFixture: item, pinnedDigest: "952708d90145a0f07bfd314842f35e362d6e8caa6eb2d3a39f625f73ceb99afe")
+        try await runtime.prepare()
+        let cards = try await runtime.search("async")
+        let card = try XCTUnwrap(cards.first)
+        let details = try await runtime.details(card.href)
+        XCTAssertEqual(details.id, card.id)
+        let episodes = try await runtime.episodes(card.href)
+        let episode = try XCTUnwrap(episodes.first)
+        let result = try await runtime.stream(episode.href, language: "sub")
+        XCTAssertEqual(result.validatedURL?.absoluteString, "https://example.com/anichill-original-demo.mp4")
+    }
+}

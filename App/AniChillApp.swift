@@ -6,9 +6,10 @@ import AniChillCore
 @main
 struct AniChillApp: App {
     @StateObject private var state = AppState()
+    @StateObject private var packages = InstalledModuleStore()
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(state).preferredColorScheme(.dark)
+            RootView().environmentObject(state).environmentObject(packages).preferredColorScheme(.dark)
         }
     }
 }
@@ -215,6 +216,8 @@ struct HomeView: View {
 
 struct SourcesView: View {
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var packages: InstalledModuleStore
+    @State private var showingZIP = false
     @State private var address = ""
     @State private var query = ""
     var body: some View {
@@ -226,13 +229,31 @@ struct SourcesView: View {
                         GlassPanel {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("Add a repository").font(.headline)
+                                NavigationLink("Test async module runtime") { AsyncPreviewView() }
                                 TextField("Repository JSON or GitHub URL", text: $address).textFieldStyle(.roundedBorder).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                                 Button {
                                     Task { await state.importRepository(address) }
                                 } label: {
                                     HStack { if state.importing { ProgressView() }; Text("Import catalogue") }.frame(maxWidth: .infinity)
                                 }.buttonStyle(.borderedProminent).disabled(state.importing || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                Text("Catalogue preview for external repositories. The bundled motion demo supports search and playback; external module execution is not enabled yet.").font(.footnote).foregroundStyle(.secondary)
+                                Text("Inspect and save compatible video modules. External modules are not activated in this build.").font(.footnote).foregroundStyle(.secondary)
+                                Button { showingZIP = true } label: { Label("Import module ZIP", systemImage: "doc.zipper") }.buttonStyle(.bordered).disabled(packages.busy)
+                            }
+                        }
+                        if !packages.modules.isEmpty {
+                            Text("Installed modules").font(.title2.bold())
+                            ForEach(packages.modules) { item in
+                                GlassPanel {
+                                    HStack {
+                                        Image(systemName: "lock.doc").foregroundStyle(.cyan)
+                                        VStack(alignment: .leading) {
+                                            Text(item.manifest.name).font(.headline)
+                                            Text(item.manifest.moduleVersion + " · Saved, inactive").font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Button(role: .destructive) { packages.remove(item) } label: { Image(systemName: "trash") }.accessibilityLabel("Remove module")
+                                    }
+                                }
                             }
                         }
                         if !state.repositories.isEmpty {
@@ -272,12 +293,25 @@ struct SourcesView: View {
                     }.padding(20).frame(maxWidth: 800)
                 }
             }.navigationTitle("Sources")
+            .fileImporter(isPresented: $showingZIP, allowedContentTypes: [.zip]) { result in
+                switch result {
+                case .success(let url): Task { await packages.inspectLocal(url) }
+                case .failure(let error): packages.error = error.localizedDescription
+                }
+            }
+            .sheet(item: Binding(get: { packages.pending }, set: { if $0 == nil { packages.cancelPending() } })) { item in
+                InstallReviewView(item: item)
+            }
+            .alert("Module package", isPresented: Binding(get: { packages.error != nil }, set: { if !$0 { packages.error = nil } })) {
+                Button("OK", role: .cancel) { packages.error = nil }
+            } message: { Text(packages.error ?? "") }
         }
     }
 }
 
 struct ModuleDetail: View {
     let module: ModuleInfo
+    @EnvironmentObject private var packages: InstalledModuleStore
     var body: some View {
         List {
             Section("Module") {
@@ -286,7 +320,14 @@ struct ModuleDetail: View {
                 LabeledContent("Category", value: module.category)
                 LabeledContent("Language", value: module.presentation?.language ?? "Unknown")
                 LabeledContent("Signature metadata", value: module.signature == nil ? "Not provided" : "Present · unverified")
-                LabeledContent("Runtime", value: "Not supported yet")
+                LabeledContent("Runtime", value: "Inactive")
+                if module.packageUrl != nil && module.sha256 != nil {
+                    Button {
+                        Task { await packages.inspectRemote(module) }
+                    } label: {
+                        HStack { if packages.busy { ProgressView() }; Text("Download and inspect") }
+                    }.disabled(packages.busy)
+                }
             }
             if let changes = module.changelog, !changes.isEmpty {
                 Section("Release notes") { ForEach(changes.indices, id: \.self) { index in Text(changes[index]) } }
@@ -348,7 +389,7 @@ struct SettingsView: View {
                     Text("Account synchronization will be enabled after OAuth setup.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("About") {
-                    LabeledContent("AniChill", value: "0.2.0")
+                    LabeledContent("AniChill", value: "0.3.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")

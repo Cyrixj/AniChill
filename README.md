@@ -1,4 +1,4 @@
-# AniChill 0.2.0 — module-engine foundation
+# AniChill 0.3.0 — package manager and async preview
 
 An original native media player for iPhone and iPad. Target: iOS 17+, anime,
 movies and TV series, cinematic glass interface, user-supplied module repositories,
@@ -54,3 +54,10 @@ Repository format reference: https://synthetiq.uk/modules/
   Neither publisher trust nor the exact external signature canonicalization is established.
 - macOS CI now checks the publicly supplied live repository index against the Swift parser.
 - 0.1.0 cloud build succeeded. 0.2.0 requires its own CI and physical device verification.
+
+
+## 0.3.0 package manager
+- ZIPFoundation 0.9.19 (MIT) reads JSON and JS in memory with path, count, size, CRC and identity checks; local ZIP import and catalogue download with SHA-256 checks.
+- User explicitly reviews and saves inspected packages inactive. No external module code executes yet; a catalogue hash is not proof of publisher authenticity.
+- Original async ZIP fixture exercises WebKit's promise-aware JavaScript bridge in a nonpersistent content process, using a pinned local digest. Remote loading is blocked and no fetch bridge is exposed. This is a preview, not a verified sandbox for third-party execution.
+- Next: authorized external module runtime and scoped fetchv2, signature canonicalization/trust, source playback, MPV and AniList.
