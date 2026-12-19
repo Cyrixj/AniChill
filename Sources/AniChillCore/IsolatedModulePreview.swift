@@ -9,6 +9,7 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     private let source: String
     public let supportsDiscovery: Bool
     private let broker: ModuleFetchBroker?
+    public var transportIssue: String? { broker?.lastIssue }
     private var webView: WKWebView?
     private var navigation: CheckedContinuation<Void, Error>?
     private var pending: CheckedContinuation<String, Error>?
@@ -86,6 +87,7 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
 
     private func invoke<T: Decodable>(_ handler: String, arguments: [Any]) async throws -> T {
         guard let view = webView, pending == nil, navigation == nil else { throw ModuleRuntimeError.unavailable }
+        broker?.clearIssue()
         let script = (broker == nil ? "" : ModuleFetchBroker.shim + "\n") + source + """
 
         ;if (typeof globalThis[handler] !== "function") throw new Error("Missing handler");

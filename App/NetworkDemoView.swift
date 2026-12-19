@@ -5,11 +5,12 @@ import AniChillCore
 struct NetworkDemoView: View {
     let installed: InstalledModule?
     let grant: VerifiedModuleGrant?
+    let initialCard: ModuleCard?
     @EnvironmentObject private var packages: InstalledModuleStore
     @EnvironmentObject private var state: AppState
 
-    init(installed: InstalledModule? = nil, grant: VerifiedModuleGrant? = nil) {
-        self.installed = installed; self.grant = grant
+    init(installed: InstalledModule? = nil, grant: VerifiedModuleGrant? = nil, initialCard: ModuleCard? = nil) {
+        self.installed = installed; self.grant = grant; self.initialCard = initialCard
     }
     @State private var runtime: IsolatedModulePreview?
     @State private var query = "motion"
@@ -77,13 +78,26 @@ struct NetworkDemoView: View {
             }
         }
         .navigationTitle(installed?.manifest.name ?? "Network source")
-        .task { if !searched { if installed != nil { query = "" }; await search() } }
+         .task {
+            if !searched {
+                if let initialCard {
+                    do {
+                        guard let installed, let grant, packages.sessionGrants[installed.id] == grant else { throw ModuleGrantError.invalid }
+                        let engine = try IsolatedModulePreview(authorizedPackage: packages.load(installed), grant: grant)
+                        try await engine.prepare()
+                        runtime = engine; cards = [initialCard]; query = initialCard.title; searched = true
+                        await select(initialCard)
+                    } catch { failure = SourceFailure.message(stage: "Open source", error: error) }
+                } else { if installed != nil { query = "" }; await search() }
+            }
+        }
     }
 
     private func search() async {
         guard !busy else { return }
         busy = true; failure = nil; details = nil; episodes = []; cards = []; sections = []; variants = []
         defer { busy = false; searched = true }
+        runtime = nil
         do {
             let engine: IsolatedModulePreview
             if let installed {
@@ -94,13 +108,14 @@ struct NetworkDemoView: View {
                 let package = try ModulePackageInspector.inspect(Data(contentsOf: zip))
                 engine = try IsolatedModulePreview(reviewedFixture: package, pinnedDigest: NetworkDemo.packageDigest, broker: ModuleFetchBroker())
             }
+            runtime = engine
             try await engine.prepare()
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && engine.supportsDiscovery {
                 do { sections = try await engine.discoveryHome().sections }
                 catch { cards = try await engine.search(query) }
             } else { cards = try await engine.search(query) }
             runtime = engine
-        } catch { runtime = nil; failure = error.localizedDescription }
+        } catch { failure = SourceFailure.message(stage: "Search", error: error, transport: runtime?.transportIssue); runtime = nil }
     }
 
     private func select(_ card: ModuleCard) async {
@@ -111,16 +126,15 @@ struct NetworkDemoView: View {
             let resolved = try await runtime.details(card.href)
             episodes = try await runtime.episodes(card.href)
             details = resolved
-        } catch { failure = error.localizedDescription }
+        } catch { failure = SourceFailure.message(stage: "Details or episodes", error: error, transport: runtime.transportIssue) }
     }
 
     private func open(_ stream: ModuleStream, title: String) async throws {
-        guard let url = (grant == nil ? ModuleFetchBroker.approvedStream(stream) : grant?.approvedStream(stream)) else {
-            throw ModuleRuntimeError.rejected("Media URL not approved.")
-        }
-        if url.pathExtension == "m3u8" {
-            guard let grant else { throw ModuleGrantError.invalid }
-            try await ModuleHLSPreflight.verify(url, grant: grant)
+        let url: URL
+        if let grant { url = try await grant.preparePlayback(stream) }
+        else {
+            guard let approved = ModuleFetchBroker.approvedStream(stream) else { throw ModuleGrantError.unsupportedURL }
+            url = approved
         }
         state.addMedia(url.absoluteString, title: title)
     }
@@ -130,7 +144,7 @@ struct NetworkDemoView: View {
         busy = true; failure = nil
         defer { busy = false }
         do { try await open(selected, title: variantTitle) }
-        catch { failure = error.localizedDescription }
+        catch { failure = SourceFailure.message(stage: "Media validation", error: error) }
     }
 
     private func play(_ episode: ModuleEpisode, language: String) async {
@@ -147,6 +161,6 @@ struct NetworkDemoView: View {
             if allowed.count == 1, let selected = stream.selecting(allowed[0]) {
                 try await open(selected, title: episode.title)
             } else { variants = allowed; variantTitle = episode.title; variantStream = stream }
-        } catch { failure = error.localizedDescription }
+        } catch { failure = SourceFailure.message(stage: "Resolve stream", error: error, transport: runtime.transportIssue) }
     }
 }

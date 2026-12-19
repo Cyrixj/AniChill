@@ -1,0 +1,40 @@
+import Foundation
+
+public struct SourceSearchResult: Equatable {
+    public let sourceID: String
+    public let card: ModuleCard
+}
+public struct SourceSearchReport: Equatable {
+    public let sourceID: String
+    public let count: Int
+    public let failure: String?
+}
+public struct SourceSearchBatch: Equatable {
+    public let results: [SourceSearchResult]
+    public let reports: [SourceSearchReport]
+}
+
+/// Bounded fan-out, one WebKit runtime at a time. Failures never hide other sources.
+@MainActor
+public enum UnifiedSourceSearch {
+    public static func run(query: String, sourceIDs: [String], search: (String, String) async throws -> [ModuleCard]) async -> SourceSearchBatch {
+        let query = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        guard !query.isEmpty else { return SourceSearchBatch(results: [], reports: []) }
+        var seen = Set<String>(), results: [SourceSearchResult] = [], reports: [SourceSearchReport] = []
+        for id in sourceIDs.prefix(24) {
+            guard !Task.isCancelled else { break }
+            guard seen.insert(id).inserted else { continue }
+            do {
+                let raw = try await search(id, query)
+                guard !Task.isCancelled else { break }
+                var cards = Set<String>()
+                let bounded = raw.prefix(100).filter { cards.insert($0.id).inserted }
+                results += bounded.map { SourceSearchResult(sourceID: id, card: $0) }
+                reports.append(SourceSearchReport(sourceID: id, count: bounded.count, failure: nil))
+            } catch {
+                reports.append(SourceSearchReport(sourceID: id, count: 0, failure: SourceFailure.message(stage: "Search", error: error)))
+            }
+        }
+        return SourceSearchBatch(results: results, reports: reports)
+    }
+}

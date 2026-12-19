@@ -165,6 +165,7 @@ struct RootView: View {
     var body: some View {
         TabView {
             HomeView().tabItem { Label("Home", systemImage: "house.fill") }
+            UnifiedSearchView().tabItem { Label("Search", systemImage: "magnifyingglass") }
             SourcesView().tabItem { Label("Sources", systemImage: "square.stack.3d.up") }
             LibraryView().tabItem { Label("Library", systemImage: "rectangle.stack") }
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
@@ -297,8 +298,11 @@ struct SourcesView: View {
                                         Image(systemName: "lock.doc").foregroundStyle(.cyan)
                                         VStack(alignment: .leading) {
                                             Text(item.manifest.name).font(.headline)
-                                            Text(item.manifest.moduleVersion + " · Saved, inactive").font(.caption).foregroundStyle(.secondary)
+                                            Text(item.manifest.moduleVersion + (packages.sessionGrants[item.id] == nil ? " · Saved, inactive" : " · Search enabled")).font(.caption).foregroundStyle(.secondary)
                                             NavigationLink("Review authorization") { ModuleAuthorizationView(item: item) }.font(.caption)
+                                            if packages.sessionGrants[item.id] != nil {
+                                                Button("Disable combined search") { packages.deactivate(item) }.font(.caption)
+                                            }
                                         }
                                         Spacer()
                                         Button(role: .destructive) { packages.remove(item) } label: { Image(systemName: "trash") }.accessibilityLabel("Remove module")
@@ -380,13 +384,16 @@ struct ModuleDetail: View {
                 LabeledContent("Language", value: module.presentation?.language ?? "Unknown")
                 LabeledContent("Signature metadata", value: module.signature == nil ? "Not provided" : "Present · unverified")
                 LabeledContent("Runtime", value: "Inactive")
-                if module.packageUrl != nil && module.sha256 != nil {
+                if SourceCompatibility.evaluate(module).readyForInspection {
                     Button {
                         Task { await packages.inspectRemote(module, repositoryURL: repositoryURL) }
                     } label: {
                         HStack { if packages.busy { ProgressView() }; Text(packages.updateStatus(module, repositoryURL: repositoryURL) == .versionChanged ? "Review changed version" : "Download and inspect") }
                     }.disabled(packages.busy)
                 }
+            }
+            Section("Compatibility check") {
+                ForEach(SourceCompatibility.evaluate(module).notes, id: \.self) { Text($0).font(.caption) }
             }
             if let changes = module.changelog, !changes.isEmpty {
                 Section("Release notes") { ForEach(changes.indices, id: \.self) { index in Text(changes[index]) } }
@@ -448,7 +455,7 @@ struct SettingsView: View {
                     Text("Account synchronization will be enabled after OAuth setup.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("About") {
-                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.8.0")
+                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")

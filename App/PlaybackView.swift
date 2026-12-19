@@ -19,6 +19,9 @@ struct PlaybackView: View {
     @State private var position: Double = 0
     @State private var duration: Double = 0
     @State private var bitrate: Double?
+    @AppStorage("preferredPeakBitRate") private var peakBitRate: Double = 0
+    @AppStorage("preferredSubtitles") private var preferSubtitles = false
+    private let qualityOptions: [Double] = [0, 1_000_000, 2_500_000, 5_000_000, 10_000_000]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -73,6 +76,27 @@ struct PlaybackView: View {
                                 }
                             } label: { Label(selectedSubtitle.isEmpty ? "Subtitles" : selectedSubtitle, systemImage: "captions.bubble") }
                         }
+                        if playbackURL.pathExtension.lowercased() == "m3u8" {
+                            Menu {
+                                ForEach(qualityOptions, id: \.self) { rate in
+                                    Button {
+                                        peakBitRate = rate; player?.currentItem?.preferredPeakBitRate = rate
+                                    } label: { if rate == peakBitRate { Label(quality(rate), systemImage: "checkmark") } else { Text(quality(rate)) } }
+                                }
+                            } label: { Label(quality(peakBitRate), systemImage: "slider.horizontal.3") }
+                        }
+                        Menu {
+                            Button(preferSubtitles ? "Disable subtitle preference" : "Prefer available subtitles") {
+                                preferSubtitles.toggle()
+                                if let group = subtitles {
+                                    if preferSubtitles, let option = group.defaultOption ?? group.options.first {
+                                        player?.currentItem?.select(option, in: group); selectedSubtitle = option.displayName
+                                    } else if group.allowsEmptySelection {
+                                        player?.currentItem?.select(nil, in: group); selectedSubtitle = "Off"
+                                    }
+                                }
+                            }
+                        } label: { Image(systemName: "captions.bubble.fill") }.accessibilityLabel("Subtitle preference")
                         Menu {
                             ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2], id: \.self) { rate in
                                 Button(String(format: "%gx", rate)) { speed = rate; player?.defaultRate = rate; if player?.rate != 0 { player?.rate = rate } }
@@ -90,6 +114,8 @@ struct PlaybackView: View {
             }
     }
 
+    private func quality(_ rate: Double) -> String { rate == 0 ? "Auto" : String(format: "%g Mb/s cap", rate / 1_000_000) }
+
     private func time(_ seconds: Double) -> String {
         let n = Int(max(0, min(seconds, 359_999)))
         return String(format: "%d:%02d", n / 60, n % 60)
@@ -105,6 +131,7 @@ struct PlaybackView: View {
         status = "Preparing media"; bitrate = nil
         let asset = AVURLAsset(url: playbackURL)
         let media = AVPlayerItem(asset: asset)
+        if playbackURL.pathExtension.lowercased() == "m3u8" { media.preferredPeakBitRate = peakBitRate }
         let instance = AVPlayer(playerItem: media)
         instance.defaultRate = speed
         player = instance
@@ -131,7 +158,10 @@ struct PlaybackView: View {
                 guard !Task.isCancelled, player === instance else { return }
                 audio = a; subtitles = s
                 if let a { selectedAudio = media.currentMediaSelection.selectedMediaOption(in: a)?.displayName ?? "" }
-                if let s { selectedSubtitle = media.currentMediaSelection.selectedMediaOption(in: s)?.displayName ?? "Off" }
+                if let s {
+                    if preferSubtitles, let option = s.defaultOption ?? s.options.first { media.select(option, in: s) }
+                    selectedSubtitle = media.currentMediaSelection.selectedMediaOption(in: s)?.displayName ?? "Off"
+                }
             }
             switch instance.timeControlStatus {
             case .playing: status = "Playing"

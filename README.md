@@ -1,4 +1,4 @@
-# AniChill 0.8.0 — reviewed sources and module HLS
+# AniChill 0.9.0 — combined search, source diagnostics and player improvements
 
 An original native media player for iPhone and iPad. Target: iOS 17+, anime,
 movies and TV series, cinematic glass interface, user-supplied module repositories,
@@ -120,3 +120,10 @@ Repository format reference: https://synthetiq.uk/modules/
 - Module playback accepts approved raw GitHub MP4 and preflights a bounded immutable GitHub HLS VOD playlist graph (including subtitles). No DRM, live playlists, arbitrary media hosts or headers. AVPlayer performs its own media requests after preflight.
 - Import or refresh the AniChill Original Sources repository and install AniChill HLS Demo. Open the installed source, review its code, load original test permissions, approve for the session, then open the source and select Motion preview.
 - External vendor modules may use incompatible runtime APIs, response formats or dynamic URL scopes; compatibility beyond the original fixtures is not claimed.
+
+## 0.9.0
+- Combined search across up to 24 explicitly enabled installed modules, with per-source results and failures. Authorization is held in memory, not persisted; activate each source in its review screen and disable it in Sources or Search.
+- Catalogue compatibility estimates and static entry hints distinguish metadata support, package inspection, and execution. Synthetiq publishes a signed binary catalogue; no vendor runtime or signature interoperability is claimed. The live repository schema remains checked in CI.
+- Public HTTPS direct MP4/MOV/M4V media URLs without queries can be explicitly approved for reviewed modules; public DNS is checked before native playback, not pinned. Signed grant rules remain unchanged. Native AVPlayer resolves and fetches its media independently, including redirects.
+- Immutable GitHub HLS VOD can now include explicit fMP4 initialization and segment references, in addition to MPEG-TS and subtitle playlists. No encryption, live, byte ranges, or arbitrary HLS hosts; fMP4 parser tested, device playback unverified.
+- HLS bitrate cap and subtitle preference persist across play sessions. A bitrate cap is a preference, not a guaranteed resolution.

@@ -1,0 +1,79 @@
+import SwiftUI
+import AniChillCore
+
+@MainActor
+struct UnifiedSearchView: View {
+    @EnvironmentObject private var packages: InstalledModuleStore
+    @State private var query = ""
+    @State private var batch: SourceSearchBatch?
+    @State private var busy = false
+    @State private var task: Task<Void, Never>?
+    @State private var currentSource = ""
+    private var active: [InstalledModule] {
+        packages.modules.filter { packages.sessionGrants[$0.id] != nil }
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    TextField("Search anime, movies and series", text: $query)
+                        .submitLabel(.search).onSubmit { start() }
+                    HStack {
+                        Button("Search enabled sources") { start() }
+                            .disabled(busy || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || active.isEmpty)
+                        if busy { Spacer(); ProgressView(); Button("Cancel") { task?.cancel() } }
+                    }
+                    if busy { Text("Searching \(currentSource)").font(.caption).foregroundStyle(.secondary) }
+                }
+                Section("Sources · \(active.count) enabled") {
+                    if packages.modules.isEmpty { Text("Install sources in the Sources tab first.").foregroundStyle(.secondary) }
+                    ForEach(packages.modules) { item in
+                        HStack {
+                            NavigationLink(item.manifest.name) { ModuleAuthorizationView(item: item) }
+                            if packages.sessionGrants[item.id] != nil {
+                                Button("Disable") { packages.deactivate(item); batch = nil; task?.cancel() }.buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                    if active.count > 24 { Text("Only the first 24 enabled sources are searched.").font(.caption) }
+                }
+                if let batch {
+                    ForEach(batch.reports, id: \.sourceID) { report in
+                        if let item = active.first(where: { $0.id == report.sourceID }), let grant = packages.sessionGrants[item.id] {
+                            Section(item.manifest.name) {
+                                if let failure = report.failure { Text(failure).foregroundStyle(.orange).font(.caption) }
+                                else if report.count == 0 { Text("No matches").foregroundStyle(.secondary) }
+                                ForEach(batch.results.filter { $0.sourceID == item.id }, id: \.card.id) { result in
+                                    NavigationLink(result.card.title) {
+                                        NetworkDemoView(installed: item, grant: grant, initialCard: result.card)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }.navigationTitle("Search")
+                .onDisappear { task?.cancel() }
+        }
+    }
+    private func start() {
+        guard !busy, !active.isEmpty, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let items = active
+        let grants = packages.sessionGrants
+        let term = query
+        busy = true; batch = nil
+        task = Task { @MainActor in
+            defer { busy = false; currentSource = "" }
+            let result = await UnifiedSourceSearch.run(query: term, sourceIDs: items.map(\.id)) { id, term in
+                guard let item = items.first(where: { $0.id == id }), let grant = grants[id],
+                      packages.sessionGrants[id] == grant else { throw ModuleGrantError.invalid }
+                currentSource = item.manifest.name
+                let engine = try IsolatedModulePreview(authorizedPackage: packages.load(item), grant: grant)
+                try await engine.prepare()
+                do { return try await engine.search(term) }
+                catch { throw ModuleRuntimeError.rejected(SourceFailure.message(stage: "Module search", error: error, transport: engine.transportIssue)) }
+            }
+            if !Task.isCancelled { batch = result }
+        }
+    }
+}

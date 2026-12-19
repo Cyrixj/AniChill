@@ -15,7 +15,7 @@ struct LocalModuleReviewView: View {
     var body: some View {
         List {
             Section("Package review") {
-                Text("Publisher not verified. Only approve code you trust and media you have permission to access. This approval expires when you leave this flow.")
+                Text("Publisher not verified. Only approve code you trust and media you have permission to access. This approval expires when you leave this flow unless you explicitly enable it for combined search until the app closes.")
                 Text(item.sha256).font(.caption.monospaced()).textSelection(.enabled)
                 if let package {
                     if package.script.utf8.count <= 100_000 {
@@ -24,6 +24,7 @@ struct LocalModuleReviewView: View {
                                 .frame(maxHeight: 350)
                         }
                     } else { Text("Entry too large for in-app review.").foregroundStyle(.red) }
+                    ForEach(SourceCompatibility.entryHints(package), id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
                     if package.digest == HLSFixture.moduleDigest {
                         Button("Load original HLS test permissions") {
                             metadata = HLSFixture.moduleMetadata
@@ -40,7 +41,7 @@ struct LocalModuleReviewView: View {
                     .onChange(of: metadata) { _, _ in reset() }
             }
             Section("Media URLs") {
-                Text("One exact URL per line. Public GitHub raw MP4 or immutable, unencrypted HLS VOD including all child playlists and segments.").font(.caption).foregroundStyle(.secondary)
+                Text("One exact URL per line. Public HTTPS MP4/MOV/M4V (no URL query) or immutable GitHub unencrypted HLS VOD including all child playlists and segments.").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $media).font(.caption.monospaced()).frame(minHeight: 110)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onChange(of: media) { _, _ in reset() }
@@ -52,6 +53,10 @@ struct LocalModuleReviewView: View {
                     .disabled(!consent || package == nil || (package?.script.utf8.count ?? 0) > 100_000)
                 if let grant, consent {
                     NavigationLink("Open reviewed source") { NetworkDemoView(installed: item, grant: grant) }
+                    Button("Enable in combined search for this app session") {
+                        do { try packages.activate(item, grant: grant) }
+                        catch { failure = error.localizedDescription }
+                    }.disabled(packages.sessionGrants[item.id] == grant)
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
             }

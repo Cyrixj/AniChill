@@ -18,6 +18,7 @@ struct InstalledModule: Codable, Identifiable, Equatable {
 @MainActor
 final class InstalledModuleStore: ObservableObject {
     @Published private(set) var modules: [InstalledModule] = []
+    @Published private(set) var sessionGrants: [String: VerifiedModuleGrant] = [:]
     @Published private(set) var busy = false
     @Published var error: String?
     @Published var pending: InstalledModule?
@@ -92,6 +93,7 @@ final class InstalledModuleStore: ObservableObject {
             if let previous, previous.sha256 != item.sha256, !modules.contains(where: { $0.sha256 == previous.sha256 }) {
                 try? fm.removeItem(at: folder.appendingPathComponent(previous.sha256 + ".zip"))
                 revokeApproval(previous)
+                sessionGrants.removeValue(forKey: previous.id)
             }
             cancelPending()
         } catch { self.error = error.localizedDescription }
@@ -110,7 +112,7 @@ final class InstalledModuleStore: ObservableObject {
         return (approval.key, approval.envelope)
     }
 
-    func revokeApproval(_ item: InstalledModule) { defaults.removeObject(forKey: "moduleApproval." + item.sha256) }
+    func revokeApproval(_ item: InstalledModule) { defaults.removeObject(forKey: "moduleApproval." + item.sha256); deactivate(item) }
 
     func updateStatus(_ candidate: ModuleInfo, repositoryURL: String) -> ModuleUpdateStatus? {
         guard let item = modules.first(where: { $0.id == candidate.id }) else { return nil }
@@ -128,10 +130,18 @@ final class InstalledModuleStore: ObservableObject {
         return package
     }
 
+    func activate(_ item: InstalledModule, grant: VerifiedModuleGrant) throws {
+        guard grant.matches(try load(item)) else { throw ModuleGrantError.mismatch }
+        sessionGrants[item.id] = grant
+    }
+
+    func deactivate(_ item: InstalledModule) { sessionGrants.removeValue(forKey: item.id) }
+
     func remove(_ item: InstalledModule) {
         do {
             try persist(modules.filter { $0.id != item.id })
             revokeApproval(item)
+            deactivate(item)
             if !modules.contains(where: { $0.sha256 == item.sha256 }) {
                 try? fm.removeItem(at: directory().appendingPathComponent(item.sha256 + ".zip"))
             }

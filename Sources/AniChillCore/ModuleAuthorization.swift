@@ -59,7 +59,7 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
               Set(metadataURLs).count == metadataURLs.count, Set(mediaURLs).count == mediaURLs.count,
               metadataURLs.allSatisfy(ReviewedNetworkScope.supportsMetadata),
               mediaURLs.allSatisfy({ value in
-                  (Self.supportsURL(value) && URL(string: value)?.pathExtension.lowercased() == "mp4") ||
+                  ReviewedNetworkScope.directMedia(value) ||
                   ReviewedNetworkScope.immutableHLSResource(value)
               }) else { throw ModuleGrantError.unsupportedURL }
         let payload = ModuleGrantPayload(version: 1, moduleId: package.manifest.id, moduleVersion: package.manifest.moduleVersion,
@@ -91,9 +91,23 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
         guard payload.mediaURLs.contains(stream.url), stream.headers?.isEmpty != false,
               stream.isLive != true, let url = stream.validatedURL else { return nil }
         if url.pathExtension.lowercased() == "mp4", stream.streamType == nil || stream.streamType == "mp4" { return url }
+        if !publisherVerified, ["mov","m4v"].contains(url.pathExtension.lowercased()),
+           stream.streamType == nil || stream.streamType == url.pathExtension.lowercased() { return url }
         if !publisherVerified, ReviewedNetworkScope.immutableHLSResource(stream.url), url.pathExtension == "m3u8",
            stream.streamType == nil || stream.streamType == "hls" { return url }
         return nil
+    }
+
+    public func preparePlayback(_ stream: ModuleStream) async throws -> URL {
+        guard let url = approvedStream(stream) else { throw ModuleGrantError.unsupportedURL }
+        if url.pathExtension.lowercased() == "m3u8" {
+            try await ModuleHLSPreflight.verify(url, grant: self)
+        } else if !publisherVerified {
+            guard let host = url.host, await PublicDNS.check(host) else {
+                throw ModuleRuntimeError.rejected("Approved media host did not resolve to public addresses.")
+            }
+        }
+        return url
     }
 
     public func matches(_ package: InspectedModulePackage) -> Bool {

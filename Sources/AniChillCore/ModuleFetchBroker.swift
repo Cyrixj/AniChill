@@ -24,6 +24,8 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
     private static let acceptedTypes: Set<String> = ["application/json", "text/html", "text/plain", "*/*", "application/json, text/plain, */*"]
     private var calls = 0
     private var inFlight = false
+    public private(set) var lastIssue: String?
+    func clearIssue() { lastIssue = nil }
 
     public override init() { grant = nil; super.init() }
     public init(grant: VerifiedModuleGrant) { self.grant = grant; super.init() }
@@ -45,6 +47,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
               headers.allSatisfy({ $0.key.lowercased() == "accept" && Self.acceptedTypes.contains($0.value) }),
               headers.count <= 1,
               request["hasBody"] as? Bool == false, !inFlight, calls < 24 else {
+            lastIssue = "Request denied: URL, method, headers, or request quota not approved."
             replyHandler(nil, "Module request denied by network permissions or quota.")
             return
         }
@@ -58,9 +61,12 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
                 if grant?.publisherVerified == false {
                     guard let host = URL(string: url)?.host, await PublicDNS.check(host) else { throw ModuleRuntimeError.rejected("Non-public DNS destination") }
                 }
-                replyHandler(try await Self.fetchApproved(url: url, limit: limit, accept: headers.values.first ?? "application/json", method: method), nil)
+                let response = try await Self.fetchApproved(url: url, limit: limit, accept: headers.values.first ?? "application/json", method: method)
+                if let status = response["status"] as? Int, !(200..<300).contains(status) { lastIssue = "Source returned HTTP \(status)." }
+                else if response["bodyDropped"] as? Bool == true { lastIssue = "Response exceeded the body limit or was not UTF-8." }
+                replyHandler(response, nil)
             }
-            catch { replyHandler(["status": 0, "ok": false, "error": "Source transport failed"], nil) }
+            catch { lastIssue = "Network transport failed or destination was not public."; replyHandler(["status": 0, "ok": false, "error": "Source transport failed"], nil) }
         }
     }
 

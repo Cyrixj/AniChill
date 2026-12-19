@@ -18,11 +18,16 @@ public enum ReviewedNetworkScope {
         return true
     }
 
+    public static func directMedia(_ value: String) -> Bool {
+        guard supportsMetadata(value), let url = URL(string: value), url.query == nil else { return false }
+        return ["mp4", "m4v", "mov"].contains(url.pathExtension.lowercased())
+    }
+
     public static func immutableHLSResource(_ value: String) -> Bool {
         guard VerifiedModuleGrant.supportsURL(value), let url = URL(string: value) else { return false }
         let components = url.path.split(separator: "/")
         guard components.count >= 4, components[2].count == 40,
               components[2].allSatisfy({ "0123456789abcdef".contains($0) }) else { return false }
-        return ["m3u8", "ts", "vtt"].contains(url.pathExtension.lowercased())
+        return ["m3u8", "ts", "vtt", "m4s", "mp4"].contains(url.pathExtension.lowercased())
     }
 }

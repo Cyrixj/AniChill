@@ -17,7 +17,7 @@ public enum ModuleHLSPreflight {
         guard lines.first == "#EXTM3U", lines.count <= 250 else { throw rejected() }
         var refs: [URL] = []
         var expected: String?
-        var master = false, media = false, ended = false
+        var master = false, media = false, ended = false, hasInit = false
         func add(_ name: String, extensions: Set<String>) throws {
             guard name.count <= 100, !name.contains(".."), name.utf8.allSatisfy({
                 (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45,46,95].contains($0)
@@ -30,7 +30,7 @@ public enum ModuleHLSPreflight {
             guard !ended, line == line.trimmingCharacters(in: .whitespaces), line.utf8.allSatisfy({ (32...126).contains($0) }) else { throw rejected() }
             if let kind = expected {
                 guard !line.hasPrefix("#") else { throw rejected() }
-                try add(line, extensions: kind == "playlist" ? ["m3u8"] : ["ts","vtt"])
+                try add(line, extensions: kind == "playlist" ? ["m3u8"] : (hasInit ? ["m4s","mp4"] : ["ts","vtt"]))
                 expected = nil
             } else if line.hasPrefix("#EXT-X-STREAM-INF:") {
                 guard !media, !line.contains("URI"), !line.contains("$") else { throw rejected() }
@@ -41,6 +41,13 @@ public enum ModuleHLSPreflight {
                 let name = String(line[range.upperBound..<line.index(before: line.endIndex)])
                 try add(name, extensions: ["m3u8"])
                 master = true
+            } else if line.hasPrefix("#EXT-X-MAP:URI=\""), line.hasSuffix("\"") {
+                guard !master, !hasInit, !media else { throw rejected() }
+                let name = String(line.dropFirst("#EXT-X-MAP:URI=\"".count).dropLast())
+                try add(name, extensions: ["mp4"])
+                hasInit = true
+            } else if line == "#EXT-X-INDEPENDENT-SEGMENTS" {
+                continue
             } else if line.hasPrefix("#EXTINF:") {
                 guard !master, let duration = Double(line.dropFirst(8).split(separator: ",", omittingEmptySubsequences: false).first ?? ""), duration > 0, duration.isFinite else { throw rejected() }
                 media = true; expected = "segment"

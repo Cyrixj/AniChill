@@ -47,6 +47,10 @@ struct ModuleAuthorizationView: View {
                     Toggle("I trust this publisher and permit these requests", isOn: $consent)
                     NavigationLink("Open approved source") { NetworkDemoView(installed: item, grant: grant) }
                         .disabled(!consent)
+                    Button("Enable in combined search for this app session") {
+                        do { try packages.activate(item, grant: grant) }
+                        catch { failure = error.localizedDescription }
+                    }.disabled(!consent || packages.sessionGrants[item.id] == grant)
                     Button(saved ? "Revoke saved approval" : "Remember approval for this package") {
                         if saved { packages.revokeApproval(item); saved = false; consent = false }
                         else {
