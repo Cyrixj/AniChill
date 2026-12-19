@@ -1,4 +1,4 @@
-# AniChill 0.1.0 — foundation
+# AniChill 0.2.0 — module-engine foundation
 
 An original native media player for iPhone and iPad. Target: iOS 17+, anime,
 movies and TV series, cinematic glass interface, user-supplied module repositories,
@@ -19,8 +19,7 @@ offline media and AniList integration.
   code is executed. Existing repository compatibility is **metadata only, unverified live**.
 - Source search, episode resolution, discovery, cross-provider matching, playback history
   progress, MPV, AniList OAuth and synchronization, and advanced playback.
-- No IPA has been compiled or tested in this Linux development environment.
-  CI needs to run on macOS, then a signed IPA needs testing on physical iPhone/iPad.
+- Local Linux cannot compile iOS. The 0.1.0 macOS CI build passed; 0.2.0 must pass its own build, then a signed IPA needs physical iPhone/iPad testing.
 - No proprietary binaries, provider code, icons, protected assets or credentials are included.
 
 ## Build on macOS
@@ -45,3 +44,13 @@ unsigned IPA; signing is required before installation.
    supported content, playback history and extensive iPhone/iPad tests.
 
 Repository format reference: https://synthetiq.uk/modules/
+
+## 0.2.0 module-engine checkpoint
+- Original JS demo implements all four video handlers and native Swift typed decoding.
+  Demo UI searches, shows details and an episode, then plays an included six-second video.
+  It uses no external media or network bridge. It is deliberately not a general-purpose
+  repository module executor yet.
+- CryptoKit SHA-256 and P-256 signature verification primitives and tamper tests.
+  Neither publisher trust nor the exact external signature canonicalization is established.
+- macOS CI now checks the publicly supplied live repository index against the Swift parser.
+- 0.1.0 cloud build succeeded. 0.2.0 requires its own CI and physical device verification.

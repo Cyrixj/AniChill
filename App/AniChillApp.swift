@@ -163,7 +163,19 @@ struct HomeView: View {
                             Image(systemName: "play.circle.fill").font(.system(size: 34)).foregroundStyle(.cyan)
                             Text("AniChill").font(.system(size: 34, weight: .bold, design: .rounded))
                         }
-                        Text("Your media, your way.").font(.title3).foregroundStyle(.secondary)
+                        NavigationLink { DemoModuleView() } label: {
+                            GlassPanel {
+                                HStack(spacing: 14) {
+                                    Image(systemName: "play.rectangle.fill").font(.system(size: 34)).foregroundStyle(.cyan)
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text("Motion demo").font(.title2.bold()).foregroundStyle(.primary)
+                                        Text("Test module discovery and playback").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                }
+                            }
+                        }.buttonStyle(.plain)
                         GlassPanel {
                             VStack(alignment: .leading, spacing: 14) {
                                 Label("Open media", systemImage: "play.rectangle").font(.title2.bold())
@@ -220,7 +232,7 @@ struct SourcesView: View {
                                 } label: {
                                     HStack { if state.importing { ProgressView() }; Text("Import catalogue") }.frame(maxWidth: .infinity)
                                 }.buttonStyle(.borderedProminent).disabled(state.importing || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                Text("Catalogue preview only. Module installation and execution are not available in this build.").font(.footnote).foregroundStyle(.secondary)
+                                Text("Catalogue preview for external repositories. The bundled motion demo supports search and playback; external module execution is not enabled yet.").font(.footnote).foregroundStyle(.secondary)
                             }
                         }
                         if !state.repositories.isEmpty {
@@ -336,7 +348,7 @@ struct SettingsView: View {
                     Text("Account synchronization will be enabled after OAuth setup.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("About") {
-                    LabeledContent("AniChill", value: "0.1.0")
+                    LabeledContent("AniChill", value: "0.2.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")
