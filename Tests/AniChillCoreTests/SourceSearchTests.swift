@@ -55,6 +55,8 @@ final class SourceSearchTests: XCTestCase {
         let playlist = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\npart.m4s\n#EXT-X-ENDLIST"
         XCTAssertEqual(try ModuleHLSPreflight.references(playlist, playlist: root, allowed: allowed).map(\.lastPathComponent), ["init.mp4","part.m4s"])
         XCTAssertThrowsError(try ModuleHLSPreflight.references(playlist, playlist: root, allowed: allowed.subtracting([base + "init.mp4"])))
+        let timed = playlist.replacingOccurrences(of: "#EXTINF:2,", with: "#EXT-X-DISCONTINUITY\n#EXT-X-PROGRAM-DATE-TIME:2026-12-20T00:00:00Z\n#EXTINF:2,")
+        XCTAssertEqual(try ModuleHLSPreflight.references(timed, playlist: root, allowed: allowed).count, 2)
         XCTAssertThrowsError(try ModuleHLSPreflight.references(playlist.replacingOccurrences(of: "init.mp4", with: "../init.mp4"), playlist: root, allowed: allowed))
     }
 

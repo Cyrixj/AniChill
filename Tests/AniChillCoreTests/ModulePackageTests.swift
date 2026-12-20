@@ -85,15 +85,17 @@ final class ModulePackageTests: XCTestCase {
     func testCommonJSFetchAdapterWhenRequested() async throws {
         guard ProcessInfo.processInfo.environment["ANICHILL_ASYNC_FIXTURE"] != nil else { throw XCTSkip("Live WebKit fixture not requested") }
         let source = """
-        module.exports.default = {};
-        module.exports.default.searchResults = async () => {
-          const response = await fetch("\(NetworkDemo.catalog)", {headers: {Accept:"application/json"}, credentials:"omit"});
+        module.exports.default = {loaded:false};
+        module.exports.default.searchResults = async function() {
+          const request = new Request("\(NetworkDemo.catalog)", {headers: {Accept:"application/json", "Accept-Language":"en-US"}, credentials:"omit"});
+          const response = await fetch(request);
           if (!response.ok || response.url !== "\(NetworkDemo.catalog)") throw new Error("HTTP");
           const rows = await response.json();
-          return rows.map(row => ({id:row.id,href:row.id,title:row.title}));
+          this.loaded = true;
+          return {results:rows.map(row => ({id:row.id,href:row.id,title:row.title}))};
         };
-        function extractDetails(ref) { return {id:ref,href:ref,title:"Motion",description:"Test",genres:["Animation"],year:2026}; }
-        exports.extractEpisodes = async () => [];
+        module.exports.default.extractDetails = function(ref) { if (!this.loaded) throw new Error("State lost"); return {id:ref,href:ref,title:"Motion",description:"Test",genres:["Animation"],year:2026}; };
+        module.exports.default.extractEpisodes = async () => ({episodes:[{number:"1",href:"one",subAvailable:true}]});
         """
         let item = try ModulePackageInspector.inspect(zip([("video/module.json", manifest), ("video/index.js", source)]))
         let runtime = try IsolatedModulePreview(reviewedFixture: item, pinnedDigest: item.digest, broker: ModuleFetchBroker())
@@ -103,6 +105,9 @@ final class ModulePackageTests: XCTestCase {
         let details = try await runtime.details("motion")
         XCTAssertEqual(details.genres, ["Animation"])
         XCTAssertEqual(details.year, 2026)
+        let episodes = try await runtime.episodes("motion")
+        XCTAssertEqual(episodes.first?.number, 1)
+        XCTAssertEqual(episodes.first?.title, "Episode 1")
         let blockedSource = """
         async function searchResults(q) {
           try { await fetch("https://example.com/api/catalog?query=test"); } catch (_) {}

@@ -8,8 +8,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.15.2"
-    CURRENT_PROJECT_VERSION: "17"
+    MARKETING_VERSION: "0.20.0"
+    CURRENT_PROJECT_VERSION: "18"
 targets:
   AniChill:
     type: application

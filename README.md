@@ -177,3 +177,10 @@ Repository format reference: https://synthetiq.uk/modules/
 - Search, Discover and Source Health preserve request diagnostics and expose an explicit permission review link for locally reviewed sources.
 - Reports a bridge error even if a module catches it and returns an empty catalogue; partial results remain visible. Empty or degraded results are not cached.
 - No package, request, media or publisher authorization restrictions are relaxed.
+
+### 0.20.0 — Source runtime and native media milestone
+- Retains module state within each isolated WebKit instance; CommonJS receiver binding, wrapped result arrays, Request/Headers compatibility, relative URL resolution and language negotiation. All requests still use the reviewed bridge.
+- Optional manifest config.requestedPermissions provides explicit metadataURLs, metadataRoutes, jsonPostURLs, mediaURLs and mediaRoutes for review. Saving a module opens review directly and approving enables the source. The original pinned signed demo is now available with one tap on Home.
+- Approved exact direct-file requests can use explicitly reviewed Accept / Accept-Language values. Files with approved headers are downloaded before playback; no arbitrary headers, credentials, origin/referrer impersonation or redirect forwarding. The bounded direct download transport validates actual video using AVFoundation before publishing an offline file.
+- Approved artwork accepts public GET-scoped image URLs, HLS validator understands additional discontinuity/date tags without relaxing exact immutable graph requirements, and catalogue UI uses a glass background and richer result rows.
+- CI exercises original repository import, verified package, signed grant, runtime discovery/search, episodes, media resolution, download, byte equality and native frame decoding. The header transfer uses the same original media with an explicit reviewed grant. External provider playback is not claimed.

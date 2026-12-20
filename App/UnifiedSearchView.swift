@@ -67,15 +67,28 @@ struct UnifiedSearchView: View {
                                 }
                                 else if report.count == 0 { Text("No matches").foregroundStyle(.secondary) }
                                 ForEach(batch.results.filter { $0.sourceID == item.id }, id: \.card.id) { result in
-                                    NavigationLink(result.card.title) {
+                                    NavigationLink {
                                         NetworkDemoView(installed: item, grant: grant, initialCard: result.card)
+                                    } label: {
+                                        HStack(alignment: .center, spacing: 12) {
+                                            if let image = result.card.image, ApprovedArtwork.allowed(image, grant: grant) {
+                                                SourceArtworkView(address: image, grant: grant).frame(width: 70, height: 92)
+                                            } else {
+                                                Image(systemName: "film").font(.title2).foregroundStyle(.cyan).frame(width: 60, height: 78)
+                                                    .background(.cyan.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                                            }
+                                            VStack(alignment: .leading, spacing: 5) {
+                                                Text(result.card.title).font(.headline)
+                                                Text(item.manifest.name).font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }.padding(.vertical, 4)
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }.navigationTitle("Search")
+            }.scrollContentBackground(.hidden).background { CinemaBackground() }.navigationTitle("Search")
                 .onChange(of: active.map(\.id)) { _, ids in if let selectedSource, !ids.contains(selectedSource) { self.selectedSource = nil } }
                 .onDisappear { task?.cancel() }
         }

@@ -17,6 +17,15 @@ public struct ModuleManifest: Codable, Equatable, Sendable {
         public var caps: Limits?
         public var capabilities: Capabilities?
         public var streamHeaders: [String:String]? = nil
+        public var requestedPermissions: RequestedPermissions? = nil
+    }
+    /// A portable declaration; never constitutes a grant until explicitly reviewed.
+    public struct RequestedPermissions: Codable, Equatable, Sendable {
+        public var metadataURLs: [String]?
+        public var metadataRoutes: [String]?
+        public var jsonPostURLs: [String]?
+        public var mediaURLs: [String]?
+        public var mediaRoutes: [String]?
     }
     public struct Capabilities: Codable, Equatable, Sendable {
         public var discovery_v1: Bool?

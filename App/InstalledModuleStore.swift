@@ -158,8 +158,8 @@ final class InstalledModuleStore: ObservableObject {
 
     func cancelPending() { pending = nil; pendingData = nil }
 
-    func confirmPending() {
-        guard let item = pending, let bytes = pendingData else { return }
+    @discardableResult func confirmPending(keepReviewOpen: Bool = false) -> Bool {
+        guard let item = pending, let bytes = pendingData else { return false }
         do {
             let folder = try directory()
             let destination = folder.appendingPathComponent(item.sha256 + ".zip")
@@ -173,7 +173,25 @@ final class InstalledModuleStore: ObservableObject {
                 revokeApproval(previous)
                 sessionGrants.removeValue(forKey: previous.id)
             }
-            cancelPending()
+            if !keepReviewOpen { cancelPending() }
+            return true
+        } catch { self.error = error.localizedDescription; return false }
+    }
+
+    /// The single-tap demo is pinned to our own bundled ZIP and signed grant.
+    func enableOriginalDemo() async {
+        guard !busy, pending == nil else { return }
+        await inspectBundled("anichill-network-demo")
+        guard let item = pending, item.sha256 == NetworkDemo.packageDigest, confirmPending() else { return }
+        do {
+            guard let keyURL = Bundle.main.url(forResource: "anichill-demo-publisher", withExtension: "txt"),
+                  let grantURL = Bundle.main.url(forResource: "anichill-demo-grant", withExtension: "json") else { throw ModuleRuntimeError.unavailable }
+            let key = try String(contentsOf: keyURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            let envelope = try String(contentsOf: grantURL, encoding: .utf8)
+            guard let keyData = Data(base64Encoded: key) else { throw ModuleGrantError.invalid }
+            let grant = try VerifiedModuleGrant.verify(Data(envelope.utf8), trustedKey: keyData, manifest: item.manifest, digest: item.sha256)
+            try activate(item, grant: grant)
+            try saveApproval(item, key: key, envelope: envelope)
         } catch { self.error = error.localizedDescription }
     }
 
@@ -210,7 +228,7 @@ final class InstalledModuleStore: ObservableObject {
                 let grant: VerifiedModuleGrant
                 if let scope = rememberedScope(item) {
                     guard package.script.utf8.count <= ModulePackageInspector.maxReviewBytes else { throw ModuleGrantError.invalid }
-                    grant = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: scope.metadataURLs, mediaURLs: scope.mediaURLs, metadataRoutes: scope.metadataRoutes ?? [], jsonPostURLs: scope.jsonPostURLs ?? [], mediaRoutes: scope.mediaRoutes ?? [])
+                    grant = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: scope.metadataURLs, mediaURLs: scope.mediaURLs, metadataRoutes: scope.metadataRoutes ?? [], jsonPostURLs: scope.jsonPostURLs ?? [], mediaRoutes: scope.mediaRoutes ?? [], mediaHeaders: scope.mediaHeaders ?? [:])
                 } else if let (key, envelope) = savedApproval(item), let bytes = Data(base64Encoded: key.trimmingCharacters(in: .whitespacesAndNewlines)) {
                     grant = try VerifiedModuleGrant.verify(Data(envelope.utf8), trustedKey: bytes, manifest: package.manifest, digest: package.digest)
                 } else { throw ModuleGrantError.invalid }

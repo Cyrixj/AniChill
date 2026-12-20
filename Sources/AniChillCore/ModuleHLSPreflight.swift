@@ -46,7 +46,14 @@ public enum ModuleHLSPreflight {
                 let name = String(line.dropFirst("#EXT-X-MAP:URI=\"".count).dropLast())
                 try add(name, extensions: ["mp4"])
                 hasInit = true
-            } else if line == "#EXT-X-INDEPENDENT-SEGMENTS" {
+            } else if line == "#EXT-X-DISCONTINUITY" || line == "#EXT-X-INDEPENDENT-SEGMENTS" {
+                continue
+            } else if line.hasPrefix("#EXT-X-PROGRAM-DATE-TIME:") {
+                let value = String(line.dropFirst("#EXT-X-PROGRAM-DATE-TIME:".count))
+                guard value.utf8.count <= 40, !value.isEmpty, value.utf8.allSatisfy({ (48...57).contains($0) || [43,45,46,58,84,90].contains($0) }) else { throw rejected() }
+                continue
+            } else if line.hasPrefix("#EXT-X-DISCONTINUITY-SEQUENCE:") {
+                guard let sequence = Int(line.dropFirst("#EXT-X-DISCONTINUITY-SEQUENCE:".count)), sequence >= 0 else { throw rejected() }
                 continue
             } else if line.hasPrefix("#EXTINF:") {
                 guard !master, let duration = Double(line.dropFirst(8).split(separator: ",", omittingEmptySubsequences: false).first ?? ""), duration > 0, duration.isFinite else { throw rejected() }

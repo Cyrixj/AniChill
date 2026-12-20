@@ -148,6 +148,7 @@ struct NetworkDemoView: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden).background { CinemaBackground() }
         .navigationTitle(installed?.manifest.name ?? "Network source")
          .task {
             if !searched {
@@ -225,13 +226,13 @@ struct NetworkDemoView: View {
     }
 
     private func open(_ stream: ModuleStream, title: String, episode: LocalEpisodeInfo?, quality: String) async throws {
-        let url: URL
-        if let grant { url = try await grant.preparePlayback(stream) }
+        let request: ApprovedMediaRequest
+        if let grant { request = try await grant.prepareMediaRequest(stream) }
         else {
             guard let approved = ModuleFetchBroker.approvedStream(stream) else { throw ModuleGrantError.unsupportedURL }
-            url = approved
+            request = ApprovedMediaRequest(url: approved)
         }
-        state.addMedia(url.absoluteString, title: title, episode: episode, qualityLabel: quality)
+        try await state.openPreparedMedia(request, title: title, episode: episode, quality: quality)
     }
 
     private func openVariant(_ choice: ModuleStreamChoice) async {
@@ -256,14 +257,14 @@ struct NetworkDemoView: View {
                 let stream = try await runtime.stream(episode.href, language: lang, fresh: true)
                 let allowed = stream.choices.filter { choice in
                     guard let value = stream.selecting(choice) else { return false }
-                    return (grant == nil ? ModuleFetchBroker.approvedStream(value) : grant?.approvedStream(value)) != nil
+                    return grant.map { $0.approvedMediaRequest(value) != nil } ?? (ModuleFetchBroker.approvedStream(value) != nil)
                 }
                 guard let choice = allowed.first, let value = stream.selecting(choice) else { throw ModuleGrantError.unsupportedURL }
-                let url: URL
-                if let grant { url = try await grant.preparePlayback(value) }
-                else { guard let approved = ModuleFetchBroker.approvedStream(value) else { throw ModuleGrantError.unsupportedURL }; url = approved }
+                let request: ApprovedMediaRequest
+                if let grant { request = try await grant.prepareMediaRequest(value) }
+                else { guard let approved = ModuleFetchBroker.approvedStream(value) else { throw ModuleGrantError.unsupportedURL }; request = ApprovedMediaRequest(url: approved) }
                 let info = LocalEpisodeInfo(key: key, seriesTitle: details?.title ?? selectedCard?.title ?? "Series", episodeTitle: episode.title, number: episode.number)
-                state.saveEpisodeForDownload(url, title: info.seriesTitle + " · " + episode.title, info: info, quality: choice.label)
+                try await state.savePreparedEpisode(request, title: info.seriesTitle + " · " + episode.title, info: info, quality: choice.label)
                 saved += 1
             } catch { failed += 1 }
         }
@@ -280,7 +281,7 @@ struct NetworkDemoView: View {
             let stream = try await runtime.stream(episode.href, language: language, fresh: true)
             let allowed = stream.choices.filter { choice in
                 guard let selected = stream.selecting(choice) else { return false }
-                return (grant == nil ? ModuleFetchBroker.approvedStream(selected) : grant?.approvedStream(selected)) != nil
+                return grant.map { $0.approvedMediaRequest(selected) != nil } ?? (ModuleFetchBroker.approvedStream(selected) != nil)
             }
             guard !allowed.isEmpty else { throw ModuleRuntimeError.rejected("No authorized media variant was returned.") }
             if allowed.count == 1, let selected = stream.selecting(allowed[0]) {

@@ -37,6 +37,21 @@ public struct ModuleEpisode: Codable, Identifiable, Equatable {
     public let subAvailable: Bool
     public let dubAvailable: Bool
     public var id: String { href }
+    public init(number: Double, href: String, title: String, subAvailable: Bool, dubAvailable: Bool) {
+        self.number = number; self.href = href; self.title = title; self.subAvailable = subAvailable; self.dubAvailable = dubAvailable
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let value = try? c.decode(Double.self, forKey: .number) { number = value }
+        else if let value = Double(try c.decode(String.self, forKey: .number)) { number = value }
+        else { throw ModuleRuntimeError.invalidResult }
+        guard number.isFinite, number >= 0 else { throw ModuleRuntimeError.invalidResult }
+        href = try c.decode(String.self, forKey: .href)
+        guard !href.isEmpty else { throw ModuleRuntimeError.invalidResult }
+        title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? "Episode " + String(format: "%g", number)
+        subAvailable = (try c.decodeIfPresent(Bool.self, forKey: .subAvailable)) ?? false
+        dubAvailable = (try c.decodeIfPresent(Bool.self, forKey: .dubAvailable)) ?? false
+    }
 }
 public struct ModuleStreamChoice: Equatable, Identifiable {
     public let label: String

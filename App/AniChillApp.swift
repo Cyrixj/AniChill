@@ -112,16 +112,44 @@ final class AppState: ObservableObject {
         downloadFailures.removeValue(forKey: item.id)
         downloadQueue.append(item.id); persistQueue(); resumeQueue()
     }
-    func saveEpisodeForDownload(_ url: URL, title: String, info: LocalEpisodeInfo, quality: String) {
+    func saveEpisodeForDownload(_ url: URL, title: String, info: LocalEpisodeInfo, quality: String, localFilename: String? = nil) {
         if let index = media.firstIndex(where: { $0.episode?.key == info.key }) {
-            media[index].url = url; media[index].qualityLabel = quality; persist(); enqueue(media[index])
+            media[index].url = url; media[index].qualityLabel = quality; if let localFilename { setLocalCopy(index, filename: localFilename) }; persist(); enqueue(media[index])
         } else {
-            let item = MediaItem(title: title, url: url, episode: info, qualityLabel: quality)
+            let item = MediaItem(title: title, url: url, localFilename: localFilename, episode: info, qualityLabel: quality)
             media.append(item); persist(); enqueue(item)
         }
     }
-    func replacePlaybackURL(_ id: UUID, url: URL, quality: String) {
-        if let index = media.firstIndex(where: { $0.id == id }) { media[index].url = url; media[index].qualityLabel = quality; persist() }
+    func replacePlaybackURL(_ id: UUID, url: URL, quality: String, localFilename: String? = nil) {
+        if let index = media.firstIndex(where: { $0.id == id }) { media[index].url = url; media[index].qualityLabel = quality; if let localFilename { setLocalCopy(index, filename: localFilename) }; persist() }
+    }
+    private func setLocalCopy(_ index: Int, filename: String) {
+        if let previous = media[index].localFilename, previous != filename, let folder = try? offlineFolder() {
+            try? fm.removeItem(at: folder.appendingPathComponent(previous))
+        }
+        media[index].localFilename = filename
+    }
+    func materializeHeaderMedia(_ request: ApprovedMediaRequest) async throws -> String? {
+        guard !request.headers.isEmpty else { return nil }
+        let name = UUID().uuidString + "." + request.url.pathExtension.lowercased()
+        let destination = try offlineFolder().appendingPathComponent(name)
+        try await DirectMediaTransfer.download(request, to: destination)
+        return name
+    }
+    func openPreparedMedia(_ request: ApprovedMediaRequest, title: String, episode: LocalEpisodeInfo?, quality: String, afterDismissal: Bool = false) async throws {
+        let filename = try await materializeHeaderMedia(request)
+        addMedia(request.url.absoluteString, title: title, episode: episode, qualityLabel: quality, afterDismissal: afterDismissal, localFilename: filename)
+    }
+    func savePreparedEpisode(_ request: ApprovedMediaRequest, title: String, info: LocalEpisodeInfo, quality: String) async throws {
+        if let existing = media.first(where: { $0.episode?.key == info.key }), offlineURL(for: existing) != nil { return }
+        let filename = try await materializeHeaderMedia(request)
+        saveEpisodeForDownload(request.url, title: title, info: info, quality: quality, localFilename: filename)
+    }
+    func prepareReplacement(_ id: UUID, request: ApprovedMediaRequest, quality: String) async throws -> URL {
+        let filename = try await materializeHeaderMedia(request)
+        replacePlaybackURL(id, url: request.url, quality: quality, localFilename: filename)
+        if let filename { return try offlineFolder().appendingPathComponent(filename) }
+        return request.url
     }
     private func persist() {
         if let data = try? JSONEncoder().encode(watchlist) { defaults.set(data, forKey: "localWatchlist") }
@@ -171,7 +199,7 @@ final class AppState: ObservableObject {
         if repo.url == BuiltInRepositories.synthetiq { defaults.set(true, forKey: "builtInSynthetiqConfigured") }
         repositories.removeAll { $0.id == repo.id }; persist()
     }
-    func addMedia(_ input: String, title: String, episode: LocalEpisodeInfo? = nil, qualityLabel: String? = nil, afterDismissal: Bool = false) {
+    func addMedia(_ input: String, title: String, episode: LocalEpisodeInfo? = nil, qualityLabel: String? = nil, afterDismissal: Bool = false, localFilename: String? = nil) {
         guard let url = RepositoryParser.httpsURL(input.trimmingCharacters(in: .whitespacesAndNewlines)) else { error = "Enter an HTTPS media URL."; return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let existing = media.firstIndex { item in
@@ -181,10 +209,14 @@ final class AppState: ObservableObject {
         if let existing {
             var item = media.remove(at: existing)
             item.url = url; item.lastOpened = Date()
+            if let localFilename {
+                if let previous = item.localFilename, previous != localFilename, let folder = try? offlineFolder() { try? fm.removeItem(at: folder.appendingPathComponent(previous)) }
+                item.localFilename = localFilename
+            }
             if let episode { item.episode = episode; item.title = name; item.qualityLabel = qualityLabel }
             media.insert(item, at: 0); persist(); present(item, afterDismissal: afterDismissal); return
         }
-        let item = MediaItem(title: name.isEmpty ? (url.deletingPathExtension().lastPathComponent.isEmpty ? "Media" : url.deletingPathExtension().lastPathComponent) : name, url: url, episode: episode, lastOpened: Date(), qualityLabel: qualityLabel)
+        let item = MediaItem(title: name.isEmpty ? (url.deletingPathExtension().lastPathComponent.isEmpty ? "Media" : url.deletingPathExtension().lastPathComponent) : name, url: url, localFilename: localFilename, episode: episode, lastOpened: Date(), qualityLabel: qualityLabel)
         media.insert(item, at: 0); persist(); present(item, afterDismissal: afterDismissal)
     }
     private func present(_ item: MediaItem, afterDismissal: Bool) {
@@ -266,12 +298,9 @@ final class AppState: ObservableObject {
         guard ["mp4","mov","m4v"].contains(ext) else { error = "Offline saving supports direct MP4, MOV, M4V and downloadable HLS VOD."; return }
         downloading = true; directDownloadID = item.id; defer { downloading = false; directDownloadID = nil }
         do {
-            let (temp, response) = try await URLSession.shared.download(from: item.url)
-            try Task.checkCancellation()
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), http.url?.scheme == "https", let mime = http.mimeType, mime.hasPrefix("video/") || mime == "application/octet-stream" else { throw RepositoryError.invalidResponse }
             let filename = UUID().uuidString + "." + ext
             let destination = try offlineFolder().appendingPathComponent(filename)
-            try fm.moveItem(at: temp, to: destination)
+            try await DirectMediaTransfer.download(ApprovedMediaRequest(url: item.url), to: destination)
             if let index = media.firstIndex(where: { $0.id == item.id }) { media[index].localFilename = filename; persist() }
             else { try? fm.removeItem(at: destination) }
         } catch { if !Task.isCancelled { downloadFailures[item.id] = "Download failed (\((error as NSError).code)). Retry from Downloads."; persistQueue() } }
@@ -615,7 +644,7 @@ struct SettingsView: View {
                 }
                 Section("Privacy") { Text("Watch progress, favorites and watchlists stay on this device. No account required.").font(.footnote) }
                 Section("About") {
-                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.15.2")
+                    LabeledContent("AniChill", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.20.0")
                     Text("Use media you have permission to access or save.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings")

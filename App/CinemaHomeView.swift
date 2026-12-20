@@ -55,6 +55,17 @@ struct CinemaHomeView: View {
                                 Label("Enable remembered sources", systemImage: "bolt.fill").frame(maxWidth: .infinity)
                             }.buttonStyle(.borderedProminent)
                         }
+                        if activeCount == 0 {
+                            GlassPanel {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Text("Try AniChill").font(.title3.bold())
+                                    Text("Install the original motion catalogue to test search, episodes, playback and downloads.").font(.subheadline).foregroundStyle(.secondary)
+                                    Button { Task { await packages.enableOriginalDemo() } } label: {
+                                        Label("Enable original source", systemImage: "play.rectangle").frame(maxWidth: .infinity)
+                                    }.buttonStyle(.borderedProminent).disabled(packages.busy)
+                                }
+                            }
+                        }
                         if continuing.count > 1 {
                             Text("Continue watching").font(.title2.bold())
                             ScrollView(.horizontal, showsIndicators: false) {

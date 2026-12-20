@@ -223,7 +223,7 @@ struct PlaybackView: View {
                 }
                 guard !Task.isCancelled else { return }
                 save(); player?.pause()
-                state.addMedia(next.url.absoluteString, title: next.title, episode: next.info, qualityLabel: next.quality, afterDismissal: true)
+                try await state.openPreparedMedia(next.request, title: next.title, episode: next.info, quality: next.quality, afterDismissal: true)
                 dismiss()
             } catch {
                 if !Task.isCancelled { nextFailure = error.localizedDescription }
@@ -268,8 +268,7 @@ struct PlaybackView: View {
                     instance.pause()
                     do {
                         if let alternative = try await EpisodeContinuation.resolve(after: item, packages: packages, retrySame: true, excludeURL: effectiveURL), !Task.isCancelled {
-                            replacementURL = alternative.url
-                            state.replacePlaybackURL(item.id, url: alternative.url, quality: alternative.quality)
+                            replacementURL = try await state.prepareReplacement(item.id, request: alternative.request, quality: alternative.quality)
                             attempt += 1
                             return
                         }

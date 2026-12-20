@@ -7,6 +7,8 @@ import WebKit
 @MainActor
 public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     private let source: String
+    private let baseURL: String
+    private let runtimeKey = "aniRuntime_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
     public let supportsDiscovery: Bool
     private let broker: ModuleFetchBroker?
     public var transportIssue: String? { broker?.lastIssue }
@@ -20,6 +22,7 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     public init(reviewedFixture: InspectedModulePackage, pinnedDigest: String, broker: ModuleFetchBroker? = nil) throws {
         guard reviewedFixture.digest == pinnedDigest else { throw PackageIntegrityError.digestMismatch }
         self.source = reviewedFixture.script
+        self.baseURL = reviewedFixture.manifest.config.baseUrl ?? ""
         self.supportsDiscovery = reviewedFixture.manifest.supportsDiscovery
         self.broker = broker
         super.init()
@@ -78,13 +81,15 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     }
 
     public func search(_ query: String) async throws -> [ModuleCard] {
-        try await invoke("searchResults", arguments: [String(query.prefix(200))])
+        let cards: [ModuleCard] = try await invoke("searchResults", arguments: [String(query.prefix(200))])
+        return Array(cards.prefix(120))
     }
     public func details(_ ref: String) async throws -> ModuleDetails {
         try await invoke("extractDetails", arguments: [ref])
     }
     public func episodes(_ ref: String) async throws -> [ModuleEpisode] {
-        try await invoke("extractEpisodes", arguments: [ref])
+        let episodes: [ModuleEpisode] = try await invoke("extractEpisodes", arguments: [ref])
+        guard episodes.count <= 2500 else { throw ModuleRuntimeError.invalidResult }; return episodes
     }
     public func stream(_ ref: String, language: String, fresh: Bool = false) async throws -> ModuleStream {
         try await invoke("extractStreamUrl", arguments: [ref, language, fresh])
@@ -106,9 +111,11 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     private func invoke<T: Decodable>(_ handler: String, arguments: [Any]) async throws -> T {
         guard let view = webView, pending == nil, navigation == nil else { throw ModuleRuntimeError.unavailable }
         broker?.clearIssue()
-        let script = (broker == nil ? "" : ModuleFetchBroker.shim + "\n") + """
+        let script = """
+        if (!globalThis[runtimeKey]) {
+        """ + "\n" + (broker == nil ? "" : ModuleFetchBroker.shim + "\n") + """
         const __aniModule = {exports:{}};
-        return await (async function(module, exports) {
+        const invokeHandler = await (async function(module, exports) {
         """ + "\n" + source + """
 
         ;const declared = {
@@ -119,14 +126,23 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
             discoveryHome: typeof discoveryHome === "function" ? discoveryHome : null,
             discoveryFeed: typeof discoveryFeed === "function" ? discoveryFeed : null
         };
-        const exported = __aniModule.exports && (__aniModule.exports[handler] || (__aniModule.exports.default && __aniModule.exports.default[handler]));
-        const target = typeof exported === "function" ? exported : (declared[handler] || globalThis[handler]);
-        if (typeof target !== "function") throw new Error("Missing handler");
-        const result = await target(...inputs);
-        const serialized = JSON.stringify(result);
-        if (typeof serialized !== "string" || serialized.length > 131072) throw new Error("Invalid result");
-        return serialized;
+        return async (handler, inputs) => {
+            const receiver = (__aniModule.exports && typeof __aniModule.exports[handler] === "function") ? __aniModule.exports :
+                             (__aniModule.exports && __aniModule.exports.default);
+            const exported = receiver && receiver[handler];
+            const target = typeof exported === "function" ? exported : (declared[handler] || globalThis[handler]);
+            if (typeof target !== "function") throw new Error("Missing handler");
+            let result = await target.apply(typeof exported === "function" ? receiver : undefined, inputs);
+            if (handler === "searchResults" && result && !Array.isArray(result) && Array.isArray(result.results)) result = result.results;
+            if (handler === "extractEpisodes" && result && !Array.isArray(result) && Array.isArray(result.episodes)) result = result.episodes;
+            const serialized = JSON.stringify(result);
+            if (typeof serialized !== "string" || serialized.length > 524288) throw new Error("Invalid result");
+            return serialized;
+        };
         })(__aniModule, __aniModule.exports);
+        Object.defineProperty(globalThis, runtimeKey, {value: invokeHandler, configurable: false});
+        }
+        return await globalThis[runtimeKey](handler, inputs);
         """
         let json: String = try await withCheckedThrowingContinuation { continuation in
             pending = continuation
@@ -138,10 +154,10 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
                 self?.webView?.stopLoading()
                 self?.webView = nil
             }
-            view.callAsyncJavaScript(script, arguments: ["handler": handler, "inputs": arguments], in: nil, in: .defaultClient) { [weak self] result in
+            view.callAsyncJavaScript(script, arguments: ["handler": handler, "inputs": arguments, "runtimeKey": runtimeKey, "moduleBase": baseURL], in: nil, in: .defaultClient) { [weak self] result in
                 switch result {
                 case .success(let value):
-                    if let json = value as? String, json.utf8.count <= 128 * 1024 {
+                    if let json = value as? String, json.utf8.count <= 512 * 1024 {
                         self?.finishCall(.success(json))
                     } else { self?.finishCall(.failure(ModuleRuntimeError.invalidResult)) }
                 case .failure(let error): self?.finishCall(.failure(error))

@@ -69,14 +69,22 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
 
     /// Ordinary content negotiation only; never credentials or arbitrary headers.
     static func acceptsHeaders(_ headers: [String: String], method: String) -> Bool {
-        guard headers.count <= 2, Set(headers.keys.map { $0.lowercased() }).count == headers.count else { return false }
+        guard headers.count <= 3, Set(headers.keys.map { $0.lowercased() }).count == headers.count else { return false }
         return headers.allSatisfy { name, value in
-            if name.lowercased() == "content-type" { return method == "POST" && value == "application/json" }
+            if name.lowercased() == "content-type" { return method == "POST" && ["application/json", "application/json; charset=utf-8"].contains(value.lowercased()) }
+            if name.lowercased() == "accept-language" { return validLanguage(value) }
             guard name.lowercased() == "accept", !value.isEmpty, value.utf8.count <= 512, value.utf8.allSatisfy({ (32...126).contains($0) }) else { return false }
             return value.split(separator: ",", omittingEmptySubsequences: false).allSatisfy {
                 let part = $0.trimmingCharacters(in: .whitespaces)
                 return part.range(of: #"^[A-Za-z0-9!#$&^_.+*-]+/[A-Za-z0-9!#$&^_.+*-]+(?:[ ]*;[ ]*q=(?:0(?:\.[0-9]{1,3})?|1(?:\.0{1,3})?))?$"#, options: .regularExpression) != nil
             }
+        }
+    }
+
+    static func validLanguage(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.count <= 200 && value.utf8.allSatisfy { (32...126).contains($0) } &&
+        value.split(separator: ",", omittingEmptySubsequences: false).allSatisfy {
+            $0.trimmingCharacters(in: .whitespaces).range(of: #"^(?:[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*|\*)(?:[ ]*;[ ]*q=(?:0(?:\.[0-9]{1,3})?|1(?:\.0{1,3})?))?$"#, options: .regularExpression) != nil
         }
     }
 
@@ -144,7 +152,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
                 if grant?.publisherVerified == false {
                     guard let host = URL(string: url)?.host, await PublicDNS.check(host) else { throw ModuleRuntimeError.rejected("Non-public DNS destination") }
                 }
-                let response = try await Self.fetchApproved(url: url, limit: limit, accept: headers.first(where: { $0.key.lowercased() == "accept" })?.value ?? "application/json", method: method, body: body, timeout: requestTimeout)
+                let response = try await Self.fetchApproved(url: url, limit: limit, accept: headers.first(where: { $0.key.lowercased() == "accept" })?.value ?? "application/json", method: method, body: body, language: headers.first(where: { $0.key.lowercased() == "accept-language" })?.value, timeout: requestTimeout)
                 reservedBytes -= max(0,limit - (response["bodyBytes"] as? Int ?? limit))
                 if let status = response["status"] as? Int, !(200..<300).contains(status) { lastIssue = "Source returned HTTP \(status)." }
                 else if response["bodyDropped"] as? Bool == true { lastIssue = "Response exceeded the body limit or was not UTF-8." }
@@ -158,7 +166,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         try await fetchApproved(url: NetworkDemo.catalog, limit: limit)
     }
 
-    private static func fetchApproved(url: String, limit: Int, accept: String = "application/json", method: String = "GET", body: Data? = nil, timeout: Double = 5) async throws -> [String: Any] {
+    private static func fetchApproved(url: String, limit: Int, accept: String = "application/json", method: String = "GET", body: Data? = nil, language: String? = nil, timeout: Double = 5) async throws -> [String: Any] {
         guard let endpoint = URL(string: url) else { throw ModuleRuntimeError.invalidResult }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -173,6 +181,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         request.httpMethod = method
         if let body { request.httpBody = body; request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         request.setValue(accept, forHTTPHeaderField: "Accept")
+        if let language { request.setValue(language, forHTTPHeaderField: "Accept-Language") }
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.url == endpoint else { throw ModuleRuntimeError.invalidResult }
         let maximum = max(1, min(limit, 2_500_000))
@@ -184,8 +193,12 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         }
         let text = String(data: data, encoding: .utf8)
         dropped = dropped || text == nil
+        var responseHeaders: [String:String] = [:]
+        for name in ["Content-Type","Content-Length","Cache-Control","ETag","Last-Modified"] {
+            if let value = http.value(forHTTPHeaderField: name), value.utf8.count <= 1024 { responseHeaders[name.lowercased()] = value }
+        }
         return ["status": http.statusCode, "ok": (200..<300).contains(http.statusCode),
-                "headers": ["content-type": http.value(forHTTPHeaderField: "Content-Type") ?? ""],
+                "headers": responseHeaders,
                 "body": dropped ? "" : (text ?? ""), "bodyDropped": dropped,
                 "dropReason": dropped ? "Body limit or encoding" : "",
                 "bodyBytes": data.count, "contentType": http.mimeType ?? "",
@@ -193,9 +206,18 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
     }
 
     static let shim = """
+    const aniResolveURL = input => {
+        const value = String(input);
+        return moduleBase ? new URL(value, moduleBase).href : new URL(value).href;
+    };
+    const aniHeaders = value => {
+        const result = {};
+        for (const [key, val] of new Headers(value || {})) result[key] = val;
+        return result;
+    };
     globalThis.fetchv2 = async (url, headers = {}, method = "GET", body = null, options = {}) => {
         const r = await window.webkit.messageHandlers.aniFetch.postMessage({
-            url: String(url), headers, method: String(method).toUpperCase(), hasBody: body !== null,
+            url: aniResolveURL(url), headers: aniHeaders(headers), method: String(method).toUpperCase(), hasBody: body !== null,
             bodyJSON: body === null ? "" : (typeof body === "string" ? body : JSON.stringify(body)),
             maxBytesHint: options.maxBytesHint ?? 524288
         });
@@ -208,14 +230,18 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
     };
     // Standard fetch syntax is only an adapter to the same permission-checked bridge.
     globalThis.fetch = async (input, init = {}) => {
-        if (typeof input !== "string" && !(input instanceof URL)) throw new TypeError("Use a URL string");
-        if (init.credentials && init.credentials !== "omit" || init.redirect && init.redirect !== "error" && init.redirect !== "manual" || init.signal)
+        const original = input instanceof Request ? input : null;
+        if (!original && typeof input !== "string" && !(input instanceof URL)) throw new TypeError("Use a URL string or Request");
+        if (init.credentials && init.credentials !== "omit" || original && original.credentials === "include" ||
+            init.redirect && init.redirect !== "error" && init.redirect !== "manual" || init.signal)
             throw new TypeError("Credentials, automatic redirects and signals are not supported");
-        const headers = {};
-        for (const [key, value] of new Headers(init.headers || {})) headers[key] = value;
-        const response = await globalThis.fetchv2(String(input), headers, init.method || "GET", init.body ?? null, {maxBytesHint:524288});
+        const method = String(init.method || (original ? original.method : "GET")).toUpperCase();
+        const headers = aniHeaders(init.headers || (original ? original.headers : {}));
+        let body = init.body ?? null;
+        if (original && body === null && method === "POST") body = await original.clone().text();
+        const response = await globalThis.fetchv2(original ? original.url : String(input), headers, method, body, {maxBytesHint:524288});
         if (response.status === 0 || response.bodyDropped) throw new TypeError("Source response unavailable");
-        const result = new Response(response.status === 204 || response.status === 205 || response.status === 304 || String(init.method || "GET").toUpperCase() === "HEAD" ? null : response.body, {
+        const result = new Response(response.status === 204 || response.status === 205 || response.status === 304 || method === "HEAD" ? null : response.body, {
             status: response.status, headers: response.headers
         });
         Object.defineProperty(result, "url", {value: response.finalUrl || ""});

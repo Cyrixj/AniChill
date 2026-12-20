@@ -1,7 +1,9 @@
 import SwiftUI
+import AniChillCore
 
 struct InstallReviewView: View {
     let item: InstalledModule
+    @State private var reviewing = false
     @EnvironmentObject private var packages: InstalledModuleStore
 
     var body: some View {
@@ -14,17 +16,22 @@ struct InstallReviewView: View {
                     if let url = item.repositoryURL { Text(url).font(.caption).textSelection(.enabled) }
                     LabeledContent("Hash verification", value: item.catalogueHashMatched ? "Catalogue match" : "Local digest only")
                     LabeledContent("Publisher signature", value: "Not verified")
-                    if let headers = item.manifest.config.streamHeaders, !headers.isEmpty { Text("Declares custom playback headers. These are not supported by AniChill’s current player contract.").font(.caption).foregroundStyle(.orange) }
+                    if let headers = item.manifest.config.streamHeaders, !headers.isEmpty {
+                        Text(MediaHeaderPolicy.normalized(headers) != nil ? "Declares content-negotiation headers; review exact direct media permissions to enable." : "Declares playback headers outside the supported policy. Those requests cannot be played.").font(.caption).foregroundStyle(.orange)
+                    }
                     Text(item.sha256).font(.caption.monospaced()).textSelection(.enabled)
                 }
                 Section {
-                    Text("Saving this ZIP will not run its JavaScript. To run it, explicitly review the code and exact request permissions, or verify a signed AniChill publisher authorization.")
+                    Button("Save and review permissions") { reviewing = packages.confirmPending(keepReviewOpen: true) }
+                        .buttonStyle(.borderedProminent)
+                    Text("Saving does not execute JavaScript. Review the package code and requested network permissions before enabling it.")
                     if packages.modules.contains(where: { $0.id == item.id }) {
                         Text("This replaces the saved package for the same module ID; changed bytes require a new approval.").foregroundStyle(.orange)
                     }
                 }
             }
             .navigationTitle("Review module")
+            .navigationDestination(isPresented: $reviewing) { LocalModuleReviewView(item: item) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { packages.cancelPending() }

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import CryptoKit
+import AVFoundation
 @testable import AniChillCore
 
 final class ModuleAuthorizationTests: XCTestCase {
@@ -67,5 +68,43 @@ final class ModuleAuthorizationTests: XCTestCase {
         let episode = try XCTUnwrap(episodes.first)
         let stream = try await engine.stream(episode.href, language: "sub")
         XCTAssertEqual(grant.approvedStream(stream)?.absoluteString, NetworkDemo.video)
+        // Repository -> package -> signed grant -> JS search/details/episodes ->
+        // media authorization -> actual offline bytes -> native decoded video frame.
+        let request = try await grant.prepareMediaRequest(stream)
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        try await DirectMediaTransfer.download(request, to: destination, limit: 4 * 1024 * 1024)
+        XCTAssertEqual(try Data(contentsOf: destination), try Data(contentsOf: dir.appendingPathComponent("anichill-demo.mp4")))
+        let asset = AVURLAsset(url: destination)
+        let generator = AVAssetImageGenerator(asset: asset)
+        let frame = try generator.copyCGImage(at: .zero, actualTime: nil)
+        XCTAssertGreaterThan(frame.width, 0)
+        XCTAssertGreaterThan(frame.height, 0)
+
+        let headerGrant = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: [NetworkDemo.catalog], mediaURLs: [NetworkDemo.video], mediaHeaders: ["Accept":"video/mp4"])
+        let headerStream = try JSONDecoder().decode(ModuleStream.self, from: Data("""
+        {"url":"\(NetworkDemo.video)","streamType":"mp4","headers":{"Accept":"video/mp4"}}
+        """.utf8))
+        XCTAssertNil(headerGrant.approvedStream(headerStream))
+        XCTAssertNil(grant.approvedMediaRequest(headerStream))
+        let headerRequest = try await headerGrant.prepareMediaRequest(headerStream)
+        XCTAssertEqual(headerRequest.headers, ["accept":"video/mp4"])
+        let headerDestination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: headerDestination) }
+        try await DirectMediaTransfer.download(headerRequest, to: headerDestination, limit: 4 * 1024 * 1024)
+        XCTAssertEqual(try Data(contentsOf: headerDestination), try Data(contentsOf: destination))
+        let capped = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: capped) }
+        do { try await DirectMediaTransfer.download(request, to: capped, limit: 64); XCTFail("Expected size rejection") }
+        catch { XCTAssertFalse(FileManager.default.fileExists(atPath: capped.path)) }
+    }
+
+    func testHeaderPolicy() {
+        XCTAssertEqual(MediaHeaderPolicy.normalized(["Accept":"video/mp4", "Accept-Language":"en-US"]), ["accept":"video/mp4", "accept-language":"en-US"])
+        for name in ["Cookie","Authorization","Referer","Origin","Host","User-Agent","Range","X-Token"] {
+            XCTAssertNil(MediaHeaderPolicy.normalized([name:"test"]))
+        }
+        XCTAssertNil(MediaHeaderPolicy.normalized(["Accept":"video/mp4\r\nCookie: x"]))
+        XCTAssertNil(MediaHeaderPolicy.normalized(["Accept":"video/mp4", "accept":"video/mp4"]))
     }
 }

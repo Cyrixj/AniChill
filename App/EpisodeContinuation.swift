@@ -4,7 +4,8 @@ import AniChillCore
 @MainActor
 enum EpisodeContinuation {
     struct Result {
-        let url: URL
+        let request: ApprovedMediaRequest
+        var url: URL { request.url }
         let info: LocalEpisodeInfo
         let quality: String
         var title: String { info.seriesTitle + " · " + info.episodeTitle }
@@ -42,22 +43,22 @@ enum EpisodeContinuation {
         let stream = try await engine.stream(nextRef, language: info.key.language, fresh: true)
         let choices = stream.choices.filter {
             guard let selected = stream.selecting($0), selected.validatedURL != excludeURL else { return false }
-            return (grant == nil ? ModuleFetchBroker.approvedStream(selected) : grant?.approvedStream(selected)) != nil
+            return grant.map { $0.approvedMediaRequest(selected) != nil } ?? (ModuleFetchBroker.approvedStream(selected) != nil)
         }
         guard let choice = LocalWatch.preferredChoice(choices, label: item.qualityLabel), let selected = stream.selecting(choice) else {
             throw ModuleRuntimeError.rejected("No approved stream is available for the next episode.")
         }
-        let url: URL
+        let request: ApprovedMediaRequest
         if let grant {
             guard packages.sessionGrants[sourceID] == grant else { throw ModuleGrantError.invalid }
-            url = try await grant.preparePlayback(selected)
+            request = try await grant.prepareMediaRequest(selected)
             guard packages.sessionGrants[sourceID] == grant else { throw ModuleGrantError.invalid }
         } else {
             guard let approved = ModuleFetchBroker.approvedStream(selected) else { throw ModuleGrantError.unsupportedURL }
-            url = approved
+            request = ApprovedMediaRequest(url: approved)
         }
         try Task.checkCancellation()
         let key = LocalEpisodeKey(title: info.key.title, reference: nextRef, language: info.key.language)
-        return Result(url: url, info: .init(key: key, seriesTitle: info.seriesTitle, episodeTitle: nextTitle, number: nextNumber), quality: choice.label)
+        return Result(request: request, info: .init(key: key, seriesTitle: info.seriesTitle, episodeTitle: nextTitle, number: nextNumber), quality: choice.label)
     }
 }

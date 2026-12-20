@@ -15,6 +15,7 @@ struct LocalModuleReviewView: View {
     @State private var routes = ""
     @State private var post = ""
     @State private var consent = false
+    @State private var useDeclaredHeaders = false
     @State private var grant: VerifiedModuleGrant?
     @State private var failure: String?
     @State private var codePage = 0
@@ -22,7 +23,7 @@ struct LocalModuleReviewView: View {
     var body: some View {
         List {
             Section("Package review") {
-                Text("Publisher not verified. Only approve code you trust and media you have permission to access. This approval expires when you leave this flow unless you explicitly enable it for combined search until the app closes.")
+                Text("Publisher not verified. Only approve code you trust and media you have permission to access. Approving enables the source for this app session. You can remember the reviewed permissions separately.")
                 Text(item.sha256).font(.caption.monospaced()).textSelection(.enabled)
                 if let package {
                     if package.script.utf8.count <= ModulePackageInspector.maxReviewBytes {
@@ -44,6 +45,16 @@ struct LocalModuleReviewView: View {
                             Text(base).font(.caption).textSelection(.enabled)
                             Spacer()
                             Button("Add exact URL") { if !urls(metadata).contains(base) { metadata = [metadata,base].filter { !$0.isEmpty }.joined(separator: "\n"); reset() } }.font(.caption)
+                        }
+                    }
+                    if let declared = package.manifest.config.requestedPermissions {
+                        Button("Load declared permissions for review") {
+                            metadata = (declared.metadataURLs ?? []).joined(separator: "\n")
+                            routes = (declared.metadataRoutes ?? []).joined(separator: "\n")
+                            post = (declared.jsonPostURLs ?? []).joined(separator: "\n")
+                            media = (declared.mediaURLs ?? []).joined(separator: "\n")
+                            mediaRoutes = (declared.mediaRoutes ?? []).joined(separator: "\n")
+                            reset()
                         }
                     }
                     ForEach(SourceCompatibility.entryHints(package), id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
@@ -100,10 +111,24 @@ struct LocalModuleReviewView: View {
                 TextEditor(text: $mediaRoutes).font(.caption.monospaced()).frame(minHeight: 75)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of: mediaRoutes) { _, _ in reset() }
             }
+            if let headers = package?.manifest.config.streamHeaders, !headers.isEmpty {
+                Section("Direct video request headers") {
+                    if let normalized = MediaHeaderPolicy.normalized(headers) {
+                        ForEach(normalized.keys.sorted(), id: \.self) { name in
+                            LabeledContent(name, value: normalized[name] ?? "")
+                        }
+                        Text("Only exact approved direct video URLs. Header-equipped media is saved as a validated local file before playback.").font(.caption).foregroundStyle(.secondary)
+                        Toggle("Approve these content-negotiation headers", isOn: $useDeclaredHeaders)
+                            .onChange(of: useDeclaredHeaders) { _, _ in reset() }
+                    } else {
+                        Text("This module declares headers outside the supported content-negotiation policy. Those media requests cannot be approved.").foregroundStyle(.orange)
+                    }
+                }
+            }
             Section {
                 Toggle("I reviewed the code and approve these requests", isOn: $consent)
                     .onChange(of: consent) { _, value in if !value { grant = nil } }
-                Button("Approve for this session") { approve() }
+                Button("Approve and enable source") { approve() }
                     .disabled(!consent || package == nil || (package?.script.utf8.count ?? 0) > ModulePackageInspector.maxReviewBytes)
                 if let grant, consent {
                     NavigationLink("Open reviewed source") { NetworkDemoView(installed: item, grant: grant, initialCard: initialCard) }
@@ -131,6 +156,9 @@ struct LocalModuleReviewView: View {
                         routes = (saved.metadataRoutes ?? []).joined(separator: "\n")
                         post = (saved.jsonPostURLs ?? []).joined(separator: "\n")
                         mediaRoutes = (saved.mediaRoutes ?? []).joined(separator: "\n")
+                        if let savedHeaders = saved.mediaHeaders, let declared = package?.manifest.config.streamHeaders {
+                            useDeclaredHeaders = MediaHeaderPolicy.normalized(declared) == savedHeaders
+                        }
                     }
                 }
                 catch { failure = error.localizedDescription }
@@ -143,7 +171,11 @@ struct LocalModuleReviewView: View {
     }
     private func approve() {
         guard let package, consent, package.script.utf8.count <= ModulePackageInspector.maxReviewBytes else { return }
-        do { grant = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: urls(metadata), mediaURLs: urls(media), metadataRoutes: urls(routes), jsonPostURLs: urls(post), mediaRoutes: urls(mediaRoutes)); failure = nil }
+        do {
+            let approved = try VerifiedModuleGrant.locallyReviewed(package: package, metadataURLs: urls(metadata), mediaURLs: urls(media), metadataRoutes: urls(routes), jsonPostURLs: urls(post), mediaRoutes: urls(mediaRoutes), mediaHeaders: useDeclaredHeaders ? (package.manifest.config.streamHeaders ?? [:]) : [:])
+            try packages.activate(item, grant: approved)
+            grant = approved; failure = nil
+        }
         catch { grant = nil; failure = error.localizedDescription }
     }
 }

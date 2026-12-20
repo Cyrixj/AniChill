@@ -12,6 +12,7 @@ public struct ModuleGrantPayload: Codable, Equatable, Sendable {
     public var metadataRoutes: [String]? = nil
     public var jsonPostURLs: [String]? = nil
     public var mediaRoutes: [String]? = nil
+    public var mediaHeaders: [String:String]? = nil
 }
 
 public struct SignedModuleGrant: Codable, Sendable {
@@ -47,7 +48,7 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
         guard payload.version == 1, payload.moduleId == manifest.id,
               payload.moduleVersion == manifest.moduleVersion, payload.sha256 == digest,
               digest.count == 64, digest.allSatisfy({ "0123456789abcdef".contains($0) }) else { throw ModuleGrantError.mismatch }
-        guard payload.metadataRoutes?.isEmpty != false, payload.jsonPostURLs?.isEmpty != false, payload.mediaRoutes?.isEmpty != false, payload.metadataURLs.count <= 16, payload.mediaURLs.count <= 32,
+        guard payload.mediaHeaders?.isEmpty != false, payload.metadataRoutes?.isEmpty != false, payload.jsonPostURLs?.isEmpty != false, payload.mediaRoutes?.isEmpty != false, payload.metadataURLs.count <= 16, payload.mediaURLs.count <= 32,
               Set(payload.metadataURLs).count == payload.metadataURLs.count,
               Set(payload.mediaURLs).count == payload.mediaURLs.count,
               payload.metadataURLs.allSatisfy(Self.supportsURL),
@@ -57,8 +58,8 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
 
     /// Explicit local review is a separate trust path, not vendor signature verification.
     /// The package is still bound to its exact digest, version, and permitted URLs.
-    public static func locallyReviewed(package: InspectedModulePackage, metadataURLs: [String], mediaURLs: [String], metadataRoutes: [String] = [], jsonPostURLs: [String] = [], mediaRoutes: [String] = []) throws -> Self {
-        guard metadataURLs.count <= 32, mediaURLs.count <= 64, metadataRoutes.count <= 16, jsonPostURLs.count <= 8, mediaRoutes.count <= 16,
+    public static func locallyReviewed(package: InspectedModulePackage, metadataURLs: [String], mediaURLs: [String], metadataRoutes: [String] = [], jsonPostURLs: [String] = [], mediaRoutes: [String] = [], mediaHeaders: [String:String] = [:]) throws -> Self {
+        guard let normalizedHeaders = MediaHeaderPolicy.normalized(mediaHeaders), metadataURLs.count <= 32, mediaURLs.count <= 64, metadataRoutes.count <= 16, jsonPostURLs.count <= 8, mediaRoutes.count <= 16,
               Set(mediaRoutes).count == mediaRoutes.count, mediaRoutes.allSatisfy(ReviewedNetworkScope.supportsMediaRoute),
               Set(metadataRoutes).count == metadataRoutes.count, Set(jsonPostURLs).count == jsonPostURLs.count,
               metadataRoutes.allSatisfy(ReviewedNetworkScope.supportsRoute),
@@ -70,7 +71,7 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
                   ReviewedNetworkScope.immutableHLSResource(value)
               }) else { throw ModuleGrantError.unsupportedURL }
         let payload = ModuleGrantPayload(version: 1, moduleId: package.manifest.id, moduleVersion: package.manifest.moduleVersion,
-            sha256: package.digest, metadataURLs: metadataURLs, mediaURLs: mediaURLs, metadataRoutes: metadataRoutes, jsonPostURLs: jsonPostURLs, mediaRoutes: mediaRoutes)
+            sha256: package.digest, metadataURLs: metadataURLs, mediaURLs: mediaURLs, metadataRoutes: metadataRoutes, jsonPostURLs: jsonPostURLs, mediaRoutes: mediaRoutes, mediaHeaders: normalizedHeaders.isEmpty ? nil : normalizedHeaders)
         return Self(payload: payload, publisherFingerprint: "Locally reviewed — publisher not verified", publisherVerified: false)
     }
 
@@ -97,18 +98,34 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
     }
 
     public func approvedStream(_ stream: ModuleStream) -> URL? {
-        guard (payload.mediaURLs.contains(stream.url) || (!publisherVerified && (payload.mediaRoutes ?? []).contains { ReviewedNetworkScope.mediaRoute($0, permits: stream.url) })), stream.headers?.isEmpty != false,
+        guard let request = approvedMediaRequest(stream), request.headers.isEmpty else { return nil }
+        return request.url
+    }
+
+    public func approvedMediaRequest(_ stream: ModuleStream) -> ApprovedMediaRequest? {
+        let rawHeaders = stream.headers ?? payload.mediaHeaders ?? [:]
+        guard let headers = MediaHeaderPolicy.normalized(rawHeaders),
+              headers.isEmpty || (!publisherVerified && payload.mediaURLs.contains(stream.url) &&
+                  ReviewedNetworkScope.directMedia(stream.url) && headers == payload.mediaHeaders) else { return nil }
+        guard (payload.mediaURLs.contains(stream.url) || (!publisherVerified && (payload.mediaRoutes ?? []).contains { ReviewedNetworkScope.mediaRoute($0, permits: stream.url) })),
               stream.isLive != true, let url = stream.validatedURL else { return nil }
-        if url.pathExtension.lowercased() == "mp4", stream.streamType == nil || stream.streamType == "mp4" { return url }
+        if url.pathExtension.lowercased() == "mp4", stream.streamType == nil || stream.streamType == "mp4" { return ApprovedMediaRequest(url: url, headers: headers) }
         if !publisherVerified, ["mov","m4v"].contains(url.pathExtension.lowercased()),
-           stream.streamType == nil || stream.streamType == url.pathExtension.lowercased() { return url }
+           stream.streamType == nil || stream.streamType == url.pathExtension.lowercased() { return ApprovedMediaRequest(url: url, headers: headers) }
         if !publisherVerified, ReviewedNetworkScope.immutableHLSResource(stream.url), url.pathExtension == "m3u8",
-           stream.streamType == nil || stream.streamType == "hls" { return url }
+           stream.streamType == nil || stream.streamType == "hls" { return ApprovedMediaRequest(url: url, headers: headers) }
         return nil
     }
 
     public func preparePlayback(_ stream: ModuleStream) async throws -> URL {
-        guard let url = approvedStream(stream) else { throw ModuleGrantError.unsupportedURL }
+        let request = try await prepareMediaRequest(stream)
+        guard request.headers.isEmpty else { throw ModuleGrantError.unsupportedURL }
+        return request.url
+    }
+
+    public func prepareMediaRequest(_ stream: ModuleStream) async throws -> ApprovedMediaRequest {
+        guard let request = approvedMediaRequest(stream) else { throw ModuleGrantError.unsupportedURL }
+        let url = request.url
         if url.pathExtension.lowercased() == "m3u8" {
             try await ModuleHLSPreflight.verify(url, grant: self)
         } else if !publisherVerified {
@@ -116,7 +133,7 @@ public struct VerifiedModuleGrant: Equatable, Sendable {
                 throw ModuleRuntimeError.rejected("Approved media host did not resolve to public addresses.")
             }
         }
-        return url
+        return request
     }
 
     public func matches(_ package: InspectedModulePackage) -> Bool {
