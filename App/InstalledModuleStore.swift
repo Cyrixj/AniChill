@@ -223,8 +223,10 @@ final class InstalledModuleStore: ObservableObject {
     }
 
     func approveAndRemember(_ item: InstalledModule, grant: VerifiedModuleGrant) throws {
+        // rememberReviewed re-inspects the installed archive and validates
+        // the exact grant; on the main actor no update can interleave here.
         try rememberReviewed(item, grant: grant)
-        try activate(item, grant: grant)
+        sessionGrants[item.id] = grant
     }
 
     func rememberReviewed(_ item: InstalledModule, grant: VerifiedModuleGrant) throws {

@@ -28,7 +28,8 @@ struct LocalModuleReviewView: View {
                 Button {
                     do {
                         guard let package else { return }
-                        quickProposal = try QuickReview.proposal(for: package)
+                        let existing = initialScope ?? packages.sessionGrants[item.id]?.payload ?? packages.rememberedScope(item)
+                        quickProposal = try QuickReview.proposal(for: package, existing: existing, suggestedRoute: suggestedRoute)
                         showingQuickReview = true
                     } catch { failure = "Quick Review cannot approve this declaration. Use detailed review below. " + error.localizedDescription }
                 } label: {
@@ -193,11 +194,12 @@ struct LocalModuleReviewView: View {
                                 let entries = QuickReview.entries(proposal.payload)
                                 if entries.isEmpty { Text("No network permissions declared. The source may not work until you review its endpoints.") }
                                 ForEach(entries, id: \.self) { entry in Text(entry).font(.caption.monospaced()).textSelection(.enabled) }
+                                if let suggestedRoute { Text("Includes a previously blocked GET / HEAD endpoint: " + suggestedRoute).font(.caption).foregroundStyle(.orange) }
                                 if package?.manifest.config.requestedPermissions == nil {
                                     Text("Legacy module: only its declared exact base URL (if any) is proposed. Additional requests need detailed review.").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
-                            if let previous = packages.rememberedScope(item) ?? packages.previousReviewedScope(item) {
+                            if let previous = initialScope ?? packages.sessionGrants[item.id]?.payload ?? packages.rememberedScope(item) ?? packages.previousReviewedScope(item) {
                                 let delta = QuickReview.changes(from: previous, to: proposal.payload)
                                 Section("Changes since last approval") {
                                     if previous.sha256 != proposal.payload.sha256 { Label("Package changed; fresh approval required.", systemImage: "exclamationmark.shield").foregroundStyle(.orange) }

@@ -412,7 +412,8 @@ struct SourcesView: View {
                                             Text(item.manifest.name).font(.headline)
                                             Text(item.manifest.moduleVersion + (packages.sessionGrants[item.id] == nil ? " · Saved, inactive" : " · Search enabled")).font(.caption).foregroundStyle(.secondary)
                                             if packages.rememberedIDs.contains(item.id) { Text("Permissions remembered").font(.caption2).foregroundStyle(.secondary) }
-                                            NavigationLink("Review authorization") { ModuleAuthorizationView(item: item) }.font(.caption)
+                                            NavigationLink { LocalModuleReviewView(item: item) } label: { Label("Quick Review", systemImage: "checkmark.shield") }.font(.subheadline)
+                                            NavigationLink("Publisher authorization") { ModuleAuthorizationView(item: item) }.font(.caption)
                                             Button(packages.priorityID == item.id ? "Remove search priority" : "Prioritize in search") { packages.prioritize(item) }.font(.caption)
                                             if packages.sessionGrants[item.id] != nil {
                                                 Button("Disable combined search") { packages.deactivate(item) }.font(.caption)

@@ -44,6 +44,18 @@ final class QuickReviewTests: XCTestCase {
         XCTAssertThrowsError(try QuickReview.proposal(for: package("", script: String(repeating: "x", count: ModulePackageInspector.maxReviewBytes + 1))))
     }
 
+    func testConsolidatesDeniedRouteWithoutDiscardingExistingScope() throws {
+        let fixture = try package(#","requestedPermissions":{"metadataURLs":["https://example.com/catalog"]}"#)
+        let approved = try VerifiedModuleGrant.locallyReviewed(package: fixture, metadataURLs: ["https://example.com/manual"], mediaURLs: [])
+        let proposal = try QuickReview.proposal(for: fixture, existing: approved.payload, suggestedRoute: "https://example.com/search")
+        XCTAssertTrue(proposal.permits(url: "https://example.com/manual", method: "GET"))
+        XCTAssertTrue(proposal.permits(url: "https://example.com/search?q=test", method: "GET"))
+        XCTAssertFalse(proposal.permits(url: "https://example.com/search?q=test", method: "POST"))
+        XCTAssertFalse(proposal.permits(url: "https://example.com/private", method: "GET"))
+        let updated = try package("", digest: String(repeating: "b", count: 64))
+        XCTAssertThrowsError(try QuickReview.proposal(for: updated, existing: approved.payload))
+    }
+
     func testChangedPermissionDiffAndPackageBinding() throws {
         let old = try package(#","requestedPermissions":{"metadataURLs":["https://example.com/old"]}"#)
         let new = try package(#","requestedPermissions":{"metadataURLs":["https://example.com/new"]}"#, digest: String(repeating: "b", count: 64))
