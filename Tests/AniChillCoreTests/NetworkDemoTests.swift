@@ -13,6 +13,22 @@ final class NetworkDemoTests: XCTestCase {
     }
 
     @MainActor
+    func testDetailedRequestDenials() {
+        let broker = ModuleFetchBroker()
+        XCTAssertNil(broker.denial(url: NetworkDemo.catalog, method: "GET", headers: ["Accept":"application/json, text/html;q=0.9, */*;q=0.1"]))
+        XCTAssertEqual(broker.denial(url: NetworkDemo.catalog, method: "DELETE", headers: [:]), .method)
+        XCTAssertEqual(broker.denial(url: NetworkDemo.video, method: "GET", headers: [:]), .endpoint)
+        XCTAssertEqual(broker.denial(url: NetworkDemo.catalog, method: "GET", headers: ["Authorization":"secret"]), .headers)
+        XCTAssertFalse(ModuleFetchBroker.acceptsHeaders(["Accept":"text/plain\r\nX-Test: secret"], method: "GET"))
+        XCTAssertFalse(ModuleFetchBroker.acceptsHeaders(["Accept":"text/plain;q=2"], method: "GET"))
+        let diagnostic = SourceRequestDiagnostic(reason: .endpoint, url: "https://example.com/api/search?token=secret", method: "GET")
+        XCTAssertEqual(diagnostic.suggestedRoute, "https://example.com/api/search")
+        XCTAssertFalse(diagnostic.message.contains("secret"))
+        XCTAssertNil(SourceRequestDiagnostic(reason: .endpoint, url: "https://example.com/api/", method: "GET").suggestedRoute)
+        XCTAssertNil(SourceRequestDiagnostic(reason: .endpoint, url: "https://example.com/api/search", method: "POST").suggestedRoute)
+    }
+
+    @MainActor
     func testStreamScope() throws {
         let decoder = JSONDecoder()
         let approved = try decoder.decode(ModuleStream.self, from: JSONEncoder().encode(NetworkDemo.video))

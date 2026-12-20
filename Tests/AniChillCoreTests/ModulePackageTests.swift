@@ -85,9 +85,10 @@ final class ModulePackageTests: XCTestCase {
     func testCommonJSFetchAdapterWhenRequested() async throws {
         guard ProcessInfo.processInfo.environment["ANICHILL_ASYNC_FIXTURE"] != nil else { throw XCTSkip("Live WebKit fixture not requested") }
         let source = """
-        module.exports.searchResults = async () => {
+        module.exports.default = {};
+        module.exports.default.searchResults = async () => {
           const response = await fetch("\(NetworkDemo.catalog)", {headers: {Accept:"application/json"}, credentials:"omit"});
-          if (!response.ok) throw new Error("HTTP");
+          if (!response.ok || response.url !== "\(NetworkDemo.catalog)") throw new Error("HTTP");
           const rows = await response.json();
           return rows.map(row => ({id:row.id,href:row.id,title:row.title}));
         };

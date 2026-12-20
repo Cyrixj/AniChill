@@ -10,6 +10,7 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
     public let supportsDiscovery: Bool
     private let broker: ModuleFetchBroker?
     public var transportIssue: String? { broker?.lastIssue }
+    public var deniedRequest: SourceRequestDiagnostic? { broker?.lastDeniedRequest }
     private var webView: WKWebView?
     private var navigation: CheckedContinuation<Void, Error>?
     private var pending: CheckedContinuation<String, Error>?
@@ -103,7 +104,7 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
             discoveryHome: typeof discoveryHome === "function" ? discoveryHome : null,
             discoveryFeed: typeof discoveryFeed === "function" ? discoveryFeed : null
         };
-        const exported = __aniModule.exports && __aniModule.exports[handler];
+        const exported = __aniModule.exports && (__aniModule.exports[handler] || (__aniModule.exports.default && __aniModule.exports.default[handler]));
         const target = typeof exported === "function" ? exported : (declared[handler] || globalThis[handler]);
         if (typeof target !== "function") throw new Error("Missing handler");
         const result = await target(...inputs);

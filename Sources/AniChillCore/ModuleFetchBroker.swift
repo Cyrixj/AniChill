@@ -21,10 +21,42 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Se
     }
 }
 
+public enum SourceRequestDenial: String, Equatable, Sendable {
+    case malformed = "Malformed request from module."
+    case method = "Request method is unsupported."
+    case endpoint = "Endpoint is outside the approved network scope."
+    case headers = "Request contains unsupported headers or header values."
+    case concurrency = "Too many simultaneous source requests."
+    case quota = "Source request limit reached. Reopen the source to retry."
+    case body = "Request body is not supported."
+}
+
+/// Diagnostics never include query parameters, request bodies, or header values.
+public struct SourceRequestDiagnostic: Equatable, Sendable {
+    public let reason: SourceRequestDenial
+    public let host: String?
+    public let suggestedRoute: String?
+
+    init(reason: SourceRequestDenial, url: String, method: String) {
+        self.reason = reason
+        let components = ReviewedNetworkScope.supportsMetadata(url) ? URLComponents(string: url) : nil
+        host = components?.host
+        var route = components
+        route?.query = nil
+        if reason == .endpoint, ["GET", "HEAD"].contains(method),
+           let value = route?.string, !value.hasSuffix("/"), ReviewedNetworkScope.supportsRoute(value) {
+            suggestedRoute = value
+        } else { suggestedRoute = nil }
+    }
+
+    public var message: String {
+        reason.rawValue + (host.map { " Host: " + $0 } ?? "")
+    }
+}
+
 @MainActor
 public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply {
     private let grant: VerifiedModuleGrant?
-    private static let acceptedTypes: Set<String> = ["application/json", "text/html", "text/plain", "*/*", "application/json, text/plain, */*"]
     private var calls = 0
     private var inFlight = 0
     private var reservedBytes = 0
@@ -32,7 +64,30 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
     private let concurrency: Int
     private let requestTimeout: Double
     public private(set) var lastIssue: String?
-    func clearIssue() { lastIssue = nil }
+    public private(set) var lastDeniedRequest: SourceRequestDiagnostic?
+    func clearIssue() { lastIssue = nil; lastDeniedRequest = nil }
+
+    /// Ordinary content negotiation only; never credentials or arbitrary headers.
+    static func acceptsHeaders(_ headers: [String: String], method: String) -> Bool {
+        guard headers.count <= 2, Set(headers.keys.map { $0.lowercased() }).count == headers.count else { return false }
+        return headers.allSatisfy { name, value in
+            if name.lowercased() == "content-type" { return method == "POST" && value == "application/json" }
+            guard name.lowercased() == "accept", !value.isEmpty, value.utf8.count <= 512, value.utf8.allSatisfy({ (32...126).contains($0) }) else { return false }
+            return value.split(separator: ",", omittingEmptySubsequences: false).allSatisfy {
+                let part = $0.trimmingCharacters(in: .whitespaces)
+                return part.range(of: #"^[A-Za-z0-9!#$&^_.+*-]+/[A-Za-z0-9!#$&^_.+*-]+(?:[ ]*;[ ]*q=(?:0(?:\.[0-9]{1,3})?|1(?:\.0{1,3})?))?$"#, options: .regularExpression) != nil
+            }
+        }
+    }
+
+    func denial(url: String, method: String, headers: [String: String]) -> SourceRequestDenial? {
+        guard ["GET", "HEAD", "POST"].contains(method) else { return .method }
+        guard grant?.permits(url: url, method: method) ?? Self.permits(url: url, method: method) else { return .endpoint }
+        guard Self.acceptsHeaders(headers, method: method) else { return .headers }
+        guard inFlight < concurrency else { return .concurrency }
+        guard calls < (grant?.publisherVerified == false ? 80 : 24) else { return .quota }
+        return nil
+    }
 
     public override init() { grant = nil; responseLimit = NetworkDemo.maxBytes; concurrency = 1; requestTimeout = 5; super.init() }
     public init(grant: VerifiedModuleGrant, caps: ModuleManifest.Limits? = nil) {
@@ -56,19 +111,15 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
     public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, let request = message.body as? [String: Any],
               let url = request["url"] as? String, let method = request["method"] as? String,
-              (grant?.permits(url: url, method: method) ?? Self.permits(url: url, method: method)), let headers = request["headers"] as? [String: String],
-              headers.allSatisfy({ ($0.key.lowercased() == "accept" && Self.acceptedTypes.contains($0.value)) ||
-                  (method == "POST" && $0.key.lowercased() == "content-type" && $0.value == "application/json") }),
-              headers.count <= 2, Set(headers.keys.map { $0.lowercased() }).count == headers.count,
-              inFlight < concurrency, calls < (grant?.publisherVerified == false ? 80 : 24) else {
-            let hint: String
-            if let value = (message.body as? [String:Any])?["url"] as? String, var components = URLComponents(string: value),
-               ReviewedNetworkScope.supportsMetadata(value) {
-                components.query = nil; hint = " Endpoint: " + String((components.string ?? "").prefix(240))
-            } else { hint = "" }
-            lastIssue = "Request denied: URL, method, headers, or request quota not approved." + hint
-            replyHandler(nil, "Module request denied by network permissions or quota.")
-            return
+              let headers = request["headers"] as? [String: String] else {
+            lastIssue = SourceRequestDenial.malformed.rawValue
+            replyHandler(nil, lastIssue); return
+        }
+        if let reason = denial(url: url, method: method, headers: headers) {
+            let diagnostic = SourceRequestDiagnostic(reason: reason, url: url, method: method)
+            lastDeniedRequest = diagnostic
+            lastIssue = diagnostic.message
+            replyHandler(nil, reason.rawValue); return
         }
         let body: Data?
         if method == "POST" {
@@ -80,7 +131,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
             }
             body = Data(text.utf8)
         } else {
-            guard request["hasBody"] as? Bool == false else { replyHandler(nil, "Unexpected request body"); return }
+            guard request["hasBody"] as? Bool == false else { lastIssue = SourceRequestDenial.body.rawValue; replyHandler(nil, lastIssue); return }
             body = nil
         }
         let hint = (request["maxBytesHint"] as? Int) ?? NetworkDemo.maxBytes
@@ -146,7 +197,7 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         const r = await window.webkit.messageHandlers.aniFetch.postMessage({
             url: String(url), headers, method: String(method).toUpperCase(), hasBody: body !== null,
             bodyJSON: body === null ? "" : (typeof body === "string" ? body : JSON.stringify(body)),
-            maxBytesHint: options.maxBytesHint ?? 32768
+            maxBytesHint: options.maxBytesHint ?? 524288
         });
         r.text = async () => {
             if (r.bodyDropped || r.status === 0) throw new Error("Body unavailable");
@@ -164,9 +215,11 @@ public final class ModuleFetchBroker: NSObject, WKScriptMessageHandlerWithReply 
         for (const [key, value] of new Headers(init.headers || {})) headers[key] = value;
         const response = await globalThis.fetchv2(String(input), headers, init.method || "GET", init.body ?? null, {maxBytesHint:524288});
         if (response.status === 0 || response.bodyDropped) throw new TypeError("Source response unavailable");
-        return new Response(response.status === 204 || response.status === 205 || response.status === 304 || String(init.method || "GET").toUpperCase() === "HEAD" ? null : response.body, {
+        const result = new Response(response.status === 204 || response.status === 205 || response.status === 304 || String(init.method || "GET").toUpperCase() === "HEAD" ? null : response.body, {
             status: response.status, headers: response.headers
         });
+        Object.defineProperty(result, "url", {value: response.finalUrl || ""});
+        return result;
     };
     """
 }

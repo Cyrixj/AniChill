@@ -32,6 +32,8 @@ struct NetworkDemoView: View {
     @State private var searched = false
     @State private var failure: String?
     @State private var batchMessage: String?
+    @State private var deniedRequest: SourceRequestDiagnostic?
+    @State private var episodeFailure: String?
 
     private var sourceID: String { installed?.id ?? NetworkDemo.builtInSourceID }
     private var titleKey: LocalTitleKey? { selectedCard.map { LocalTitleKey(sourceID: sourceID, reference: $0.href) } }
@@ -53,6 +55,14 @@ struct NetworkDemoView: View {
                     .disabled(busy)
                 if busy { ProgressView() }
                 if let failure { Text(failure).foregroundStyle(.red) }
+                if let installed, let grant, !grant.publisherVerified, failure != nil || episodeFailure != nil {
+                    NavigationLink("Review source permissions") {
+                        LocalModuleReviewView(item: installed, initialCard: selectedCard, initialScope: grant.payload, suggestedRoute: deniedRequest?.suggestedRoute)
+                    }
+                }
+                if let selectedCard, failure != nil || episodeFailure != nil {
+                    Button("Retry title") { Task { await select(selectedCard) } }.disabled(busy || runtime == nil)
+                }
             }
             ForEach(sections) { section in
                 Section(section.title) {
@@ -98,7 +108,11 @@ struct NetworkDemoView: View {
                         }
                     }
                 }
+            }
+            if selectedCard != nil {
                 Section("Episodes") {
+                    if let episodeFailure { Text(episodeFailure).foregroundStyle(.red) }
+                    if !busy && episodes.isEmpty && episodeFailure == nil { Text("No episodes returned").foregroundStyle(.secondary) }
                     TextField("Find episode", text: $episodeFilter)
                     Toggle("Newest first", isOn: $reverseEpisodes)
                     Button("Queue next 3 unwatched episodes") { Task { await queueBatch() } }.disabled(busy || episodes.isEmpty)
@@ -151,7 +165,7 @@ struct NetworkDemoView: View {
 
     private func search() async {
         guard !busy else { return }
-        busy = true; failure = nil; details = nil; selectedCard = nil; episodes = []; cards = []; sections = []; variants = []; feedPages = [:]; completedFeeds = []
+        busy = true; failure = nil; episodeFailure = nil; deniedRequest = nil; details = nil; selectedCard = nil; episodes = []; cards = []; sections = []; variants = []; feedPages = [:]; completedFeeds = []
         defer { busy = false; searched = true }
         runtime = nil
         do {
@@ -163,18 +177,25 @@ struct NetworkDemoView: View {
                 catch { cards = try await engine.search(query) }
             } else { cards = try await engine.search(query) }
             runtime = engine
-        } catch { failure = SourceFailure.message(stage: "Search", error: error, transport: runtime?.transportIssue); runtime = nil }
+        } catch { failure = SourceFailure.message(stage: "Search", error: error, transport: runtime?.transportIssue); deniedRequest = runtime?.deniedRequest; runtime = nil }
     }
 
     private func select(_ card: ModuleCard) async {
         guard !busy, let runtime else { return }
-        busy = true; failure = nil; details = nil; selectedCard = card; episodes = []; variants = []; episodeFilter = ""
+        busy = true; failure = nil; episodeFailure = nil; deniedRequest = nil; details = nil; selectedCard = card; episodes = []; variants = []; episodeFilter = ""
         defer { busy = false }
         do {
-            let resolved = try await runtime.details(card.href)
+            details = try await runtime.details(card.href)
+        } catch {
+            failure = SourceFailure.message(stage: "Details", error: error, transport: runtime.transportIssue)
+            deniedRequest = runtime.deniedRequest
+        }
+        do {
             episodes = try await runtime.episodes(card.href)
-            details = resolved
-        } catch { failure = SourceFailure.message(stage: "Details or episodes", error: error, transport: runtime.transportIssue) }
+        } catch {
+            episodeFailure = SourceFailure.message(stage: "Episodes", error: error, transport: runtime.transportIssue)
+            deniedRequest = runtime.deniedRequest ?? deniedRequest
+        }
     }
 
     private func makeEngine() throws -> IsolatedModulePreview {
@@ -200,7 +221,7 @@ struct NetworkDemoView: View {
             sections[sectionIndex] = ModuleSection(id: old.id, title: old.title, style: old.style, items: old.items + added)
             feedPages[id] = page
             if !feed.hasMore || page >= 20 || added.isEmpty { completedFeeds.insert(id) }
-        } catch { failure = SourceFailure.message(stage: "Load more", error: error, transport: runtime.transportIssue) }
+        } catch { failure = SourceFailure.message(stage: "Load more", error: error, transport: runtime.transportIssue); deniedRequest = runtime.deniedRequest }
     }
 
     private func open(_ stream: ModuleStream, title: String, episode: LocalEpisodeInfo?, quality: String) async throws {
@@ -265,6 +286,6 @@ struct NetworkDemoView: View {
             if allowed.count == 1, let selected = stream.selecting(allowed[0]) {
                 try await open(selected, title: title, episode: info, quality: allowed[0].label)
             } else { variants = allowed; variantTitle = title; variantStream = stream; variantEpisode = info }
-        } catch { failure = SourceFailure.message(stage: "Resolve stream", error: error, transport: runtime.transportIssue) }
+        } catch { failure = SourceFailure.message(stage: "Resolve stream", error: error, transport: runtime.transportIssue); deniedRequest = runtime.deniedRequest }
     }
 }

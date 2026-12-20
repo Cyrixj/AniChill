@@ -46,6 +46,19 @@ public enum SourceFailure {
         }
         if error is DecodingError { return "\(stage): unexpected module response format." }
         let ns = error as NSError
+        if ns.domain == "WKErrorDomain" {
+            switch ns.code {
+            case 4:
+                let message = (ns.userInfo["WKJavaScriptExceptionMessage"] as? String ?? "").lowercased()
+                if message.contains("missing handler") { return "\(stage): Module does not provide the required handler." }
+                if message.contains("syntaxerror") || message.contains("unexpected token") { return "\(stage): JavaScript syntax is incompatible with this runtime." }
+                if message.contains("referenceerror") || message.contains("is not defined") { return "\(stage): Module uses an unavailable JavaScript function or variable." }
+                if message.contains("typeerror") || message.contains("is not a function") { return "\(stage): Module encountered an unsupported JavaScript operation." }
+                return "\(stage): Module JavaScript failed during execution. Runtime compatibility is not verified."
+            case 2: return "\(stage): JavaScript process stopped. Reopen the source to retry."
+            default: break
+            }
+        }
         // Do not include underlying URLs, query tokens, or arbitrary script text.
         return "\(stage): \(ns.domain) (\(ns.code))."
     }

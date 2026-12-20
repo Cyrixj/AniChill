@@ -5,6 +5,8 @@ import AniChillCore
 struct LocalModuleReviewView: View {
     let item: InstalledModule
     var initialCard: ModuleCard? = nil
+    var initialScope: ModuleGrantPayload? = nil
+    var suggestedRoute: String? = nil
     @EnvironmentObject private var packages: InstalledModuleStore
     @State private var package: InspectedModulePackage?
     @State private var metadata = ""
@@ -68,6 +70,16 @@ struct LocalModuleReviewView: View {
                     .onChange(of: metadata) { _, _ in reset() }
             }
             Section("Dynamic metadata endpoints (optional)") {
+                if let suggestedRoute, ReviewedNetworkScope.supportsRoute(suggestedRoute) {
+                    Text("A failed GET/HEAD request used this endpoint. Only add it if you recognize the public API. Query values are omitted.").font(.caption).foregroundStyle(.secondary)
+                    Text(suggestedRoute).font(.caption.monospaced()).textSelection(.enabled)
+                    Button("Add this endpoint for review") {
+                        if !urls(routes).contains(suggestedRoute) {
+                            routes = [routes, suggestedRoute].filter { !$0.isEmpty }.joined(separator: "\n")
+                            reset()
+                        }
+                    }.disabled(urls(routes).contains(suggestedRoute))
+                }
                 Text("Approve specific HTTPS endpoints for varying search queries. A trailing slash permits paths beneath that directory. Only use trusted public source APIs.").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $routes).font(.caption.monospaced()).frame(minHeight: 75)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of: routes) { _, _ in reset() }
@@ -113,7 +125,7 @@ struct LocalModuleReviewView: View {
             .task {
                 do {
                     package = try packages.load(item)
-                    if let saved = packages.rememberedScope(item) {
+                    if let saved = initialScope ?? packages.sessionGrants[item.id]?.payload ?? packages.rememberedScope(item) {
                         metadata = saved.metadataURLs.joined(separator: "\n")
                         media = saved.mediaURLs.joined(separator: "\n")
                         routes = (saved.metadataRoutes ?? []).joined(separator: "\n")

@@ -166,3 +166,9 @@ Repository format reference: https://synthetiq.uk/modules/
 - Flat ZIP modules and older single-folder packages are validated with checksum and manifest identity checks. Multi-install saves up to eight selected packages inactive; each receives its own permissions before execution.
 - Larger code reviews use pages; reviewed modules can use capped parallel metadata requests and direct video URL routes explicitly granted by the user.
 - The live external package test verifies representative real package digests and manifest schemas, not streaming compatibility. Custom stream headers, live-specific runtimes, credentials and arbitrary HLS remain unsupported.
+
+### 0.15.1 — Source troubleshooting
+- Separates request-denial causes, identifies the affected public host without query values, and provides an explicit review flow for a suggested GET/HEAD endpoint.
+- Loads details and episodes independently, retains successful results, and supports retrying a title.
+- Classifies WebKit JavaScript exceptions without exposing script-controlled error strings; standard fetch exposes the response URL and CommonJS default exports are supported.
+- Accept supports bounded standard MIME negotiation. Credential, custom playback header, redirect and streaming restrictions remain unchanged. Repository installation does not establish runtime or playback compatibility with external packages.

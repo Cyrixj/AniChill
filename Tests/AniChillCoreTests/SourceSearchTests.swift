@@ -42,6 +42,13 @@ final class SourceSearchTests: XCTestCase {
         XCTAssertThrowsError(try ModuleHLSPreflight.references(playlist.replacingOccurrences(of: "init.mp4", with: "../init.mp4"), playlist: root, allowed: allowed))
     }
 
+    func testJavaScriptExceptionClassification() {
+        let error = NSError(domain: "WKErrorDomain", code: 4, userInfo: ["WKJavaScriptExceptionMessage":"ReferenceError: secret is not defined"])
+        let message = SourceFailure.message(stage: "Search", error: error)
+        XCTAssertTrue(message.contains("unavailable JavaScript"))
+        XCTAssertFalse(message.contains("secret"))
+    }
+
     func testDiagnosticsDoNotExposeTransportURL() {
         let error = NSError(domain: NSURLErrorDomain, code: -1001, userInfo: [NSLocalizedDescriptionKey:"https://example.com/?token=secret"])
         let text = SourceFailure.message(stage: "Search", error: error)
