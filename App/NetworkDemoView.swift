@@ -259,13 +259,26 @@ struct NetworkDemoView: View {
                     guard let value = stream.selecting(choice) else { return false }
                     return grant.map { $0.approvedMediaRequest(value) != nil } ?? (ModuleFetchBroker.approvedStream(value) != nil)
                 }
-                guard let choice = allowed.first, let value = stream.selecting(choice) else { throw ModuleGrantError.unsupportedURL }
-                let request: ApprovedMediaRequest
-                if let grant { request = try await grant.prepareMediaRequest(value) }
-                else { guard let approved = ModuleFetchBroker.approvedStream(value) else { throw ModuleGrantError.unsupportedURL }; request = ApprovedMediaRequest(url: approved) }
                 let info = LocalEpisodeInfo(key: key, seriesTitle: details?.title ?? selectedCard?.title ?? "Series", episodeTitle: episode.title, number: episode.number)
-                try await state.savePreparedEpisode(request, title: info.seriesTitle + " · " + episode.title, info: info, quality: choice.label)
-                saved += 1
+                var prepared = false
+                for choice in allowed {
+                    try Task.checkCancellation()
+                    guard let value = stream.selecting(choice) else { continue }
+                    do {
+                        let request: ApprovedMediaRequest
+                        if let grant {
+                            if !grant.publisherVerified, let installed, packages.sessionGrants[installed.id] != grant { throw ModuleGrantError.invalid }
+                            request = try await grant.prepareMediaRequest(value)
+                            if !grant.publisherVerified, let installed, packages.sessionGrants[installed.id] != grant { throw ModuleGrantError.invalid }
+                        } else {
+                            guard let approved = ModuleFetchBroker.approvedStream(value) else { continue }
+                            request = ApprovedMediaRequest(url: approved)
+                        }
+                        try await state.savePreparedEpisode(request, title: info.seriesTitle + " · " + episode.title, info: info, quality: choice.label)
+                        prepared = true; break
+                    } catch { try Task.checkCancellation() }
+                }
+                if prepared { saved += 1 } else { failed += 1 }
             } catch { failed += 1 }
         }
         batchMessage = "\(saved) prepared for offline saving · \(failed) unavailable. See Downloads."

@@ -39,7 +39,8 @@ final class InstalledModuleStore: ObservableObject {
         return entry.cards
     }
     func cacheCards(_ cards: [ModuleCard], query: String, grant: VerifiedModuleGrant) {
-        if catalogueCache.count >= 32 { catalogueCache.removeAll() }
+        catalogueCache = catalogueCache.filter { Date().timeIntervalSince($0.value.date) < 120 }
+        if catalogueCache.count >= 32, let oldest = catalogueCache.min(by: { $0.value.date < $1.value.date })?.key { catalogueCache.removeValue(forKey: oldest) }
         catalogueCache[grant.payload.moduleId + "\n" + query] = CachedCards(grant: grant, date: Date(), cards: Array(cards.prefix(100)))
     }
     @Published private(set) var rememberedIDs: Set<String> = []
@@ -170,6 +171,10 @@ final class InstalledModuleStore: ObservableObject {
             try persist(updated.sorted { $0.manifest.name.localizedCaseInsensitiveCompare($1.manifest.name) == .orderedAscending })
             if let previous, previous.sha256 != item.sha256, !modules.contains(where: { $0.sha256 == previous.sha256 }) {
                 try? fm.removeItem(at: folder.appendingPathComponent(previous.sha256 + ".zip"))
+                if let prior = sessionGrants[previous.id]?.payload ?? rememberedScope(previous),
+                   let encoded = try? JSONEncoder().encode(prior) {
+                    defaults.set(encoded, forKey: "previousReviewedScope." + previous.id)
+                }
                 revokeApproval(previous)
                 sessionGrants.removeValue(forKey: previous.id)
             }
@@ -209,9 +214,25 @@ final class InstalledModuleStore: ObservableObject {
         return (approval.key, approval.envelope)
     }
 
+    /// Retain the prior scope only as a comparison baseline, never as authority.
+    func previousReviewedScope(_ item: InstalledModule) -> ModuleGrantPayload? {
+        guard let bytes = defaults.data(forKey: "previousReviewedScope." + item.id),
+              let scope = try? JSONDecoder().decode(ModuleGrantPayload.self, from: bytes),
+              scope.moduleId == item.id, scope.sha256 != item.sha256 else { return nil }
+        return scope
+    }
+
+    func approveAndRemember(_ item: InstalledModule, grant: VerifiedModuleGrant) throws {
+        // rememberReviewed re-inspects the installed archive and validates
+        // the exact grant; on the main actor no update can interleave here.
+        try rememberReviewed(item, grant: grant)
+        sessionGrants[item.id] = grant
+    }
+
     func rememberReviewed(_ item: InstalledModule, grant: VerifiedModuleGrant) throws {
         guard !grant.publisherVerified, grant.matches(try load(item)) else { throw ModuleGrantError.mismatch }
         defaults.set(try JSONEncoder().encode(grant.payload), forKey: "reviewedScope." + item.sha256)
+        defaults.removeObject(forKey: "previousReviewedScope." + item.id)
         updateRemembered()
     }
     func rememberedScope(_ item: InstalledModule) -> ModuleGrantPayload? {
@@ -263,12 +284,16 @@ final class InstalledModuleStore: ObservableObject {
         sessionGrants[item.id] = grant
     }
 
-    func deactivate(_ item: InstalledModule) { sessionGrants.removeValue(forKey: item.id) }
+    func deactivate(_ item: InstalledModule) {
+        sessionGrants.removeValue(forKey: item.id)
+        catalogueCache = catalogueCache.filter { $0.value.grant.payload.moduleId != item.id }
+    }
 
     func remove(_ item: InstalledModule) {
         do {
             try persist(modules.filter { $0.id != item.id })
             revokeApproval(item)
+            defaults.removeObject(forKey: "previousReviewedScope." + item.id)
             deactivate(item)
             if !modules.contains(where: { $0.sha256 == item.sha256 }) {
                 try? fm.removeItem(at: directory().appendingPathComponent(item.sha256 + ".zip"))

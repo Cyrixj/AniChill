@@ -9,8 +9,26 @@ struct DownloadsView: View {
     }
     var body: some View {
         List {
-            if !state.downloadQueue.isEmpty {
-                Section { Button("Resume queued downloads") { state.resumeQueue() } }
+            if !items.isEmpty {
+                Section {
+                    HStack(spacing: 16) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(items.filter { state.offlineURL(for: $0) != nil }.count)").font(.largeTitle.bold()).foregroundStyle(.teal)
+                            Text("Ready offline").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Text("\(state.downloadQueue.count)").font(.largeTitle.bold())
+                            Text("In queue").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.padding(.vertical, 8)
+                    if !state.downloadQueue.isEmpty { Button("Resume queued downloads") { state.resumeQueue() } }
+                    if items.contains(where: { state.downloadFailures[$0.id] != nil || state.hls.records[$0.id]?.failure != nil }) {
+                        Button("Retry failed downloads") {
+                            for item in items where state.downloadFailures[item.id] != nil || state.hls.records[item.id]?.failure != nil { state.enqueue(item) }
+                        }
+                    }
+                }
             }
             if items.isEmpty {
                 ContentUnavailableView("No downloads", systemImage: "arrow.down.circle", description: Text("Save a supported video from the library to watch offline."))

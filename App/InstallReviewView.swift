@@ -27,6 +27,13 @@ struct InstallReviewView: View {
                     Text("Saving does not execute JavaScript. Review the package code and requested network permissions before enabling it.")
                     if packages.modules.contains(where: { $0.id == item.id }) {
                         Text("This replaces the saved package for the same module ID; changed bytes require a new approval.").foregroundStyle(.orange)
+                        if let previous = packages.modules.first(where: { $0.id == item.id }) {
+                            Label(previous.manifest.config.requestedPermissions == item.manifest.config.requestedPermissions &&
+                                previous.manifest.config.streamHeaders == item.manifest.config.streamHeaders &&
+                                previous.manifest.config.baseUrl == item.manifest.config.baseUrl
+                                ? "Declared network permissions unchanged" : "Declared network permissions changed", systemImage: "shield")
+                                .font(.caption)
+                        }
                     }
                 }
             }

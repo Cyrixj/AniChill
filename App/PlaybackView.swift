@@ -261,8 +261,13 @@ struct PlaybackView: View {
         instance.play()
         var initialized = false
         var ticks = 0
+        var waitingTicks = 0
         while !Task.isCancelled && player === instance {
-            if media.status == .failed {
+            // A player can remain waiting indefinitely without reporting .failed.
+            if instance.timeControlStatus == .waitingToPlayAtSpecifiedRate && !scrubbing { waitingTicks += 1 }
+            else { waitingTicks = 0 }
+            let timedOut = waitingTicks >= 50 && !effectiveURL.isFileURL
+            if media.status == .failed || timedOut {
                 if autoFallback && !triedFallback && item.episode != nil && !effectiveURL.isFileURL {
                     triedFallback = true; status = "Finding approved alternative…"
                     instance.pause()
@@ -276,7 +281,7 @@ struct PlaybackView: View {
                 }
                 status = "Playback failed"
                 let error = media.error as NSError?
-                failure = error.map { "\($0.domain) (\($0.code)). Check the source or connection." } ?? "Unable to open this media."
+                failure = timedOut ? "The stream stopped responding. Retry or choose another approved stream." : (error.map { "\($0.domain) (\($0.code)). Check the source or connection." } ?? "Unable to open this media.")
                 instance.pause()
                 return
             }

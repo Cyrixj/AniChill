@@ -41,7 +41,12 @@ final class OfflineHLSStore: NSObject, ObservableObject, AVAssetDownloadDelegate
             }
         }
         for id in Array(records.keys) where tasks[id] == nil {
-            if var record = records[id], !record.finished, record.failure == nil {
+            guard var record = records[id] else { continue }
+            if record.finished && offlineURL(id) == nil {
+                record.finished = false
+                record.failure = "Offline copy is missing. Download again."
+                records[id] = record
+            } else if !record.finished, record.failure == nil {
                 record.failure = "Download interrupted. Retry from Library."; records[id] = record
             }
         }
