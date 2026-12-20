@@ -16,6 +16,22 @@ final class SourceSearchTests: XCTestCase {
         XCTAssertNotNil(result.reports[1].failure)
     }
 
+    @MainActor
+    func testReportedSearchPreservesPartialResultsAndDenials() async {
+        let diagnostic = SourceRequestDiagnostic(reason: .endpoint, url: "https://example.com/api/catalog?token=hidden", method: "GET")
+        let card = ModuleCard(id: "one", href: "ref", title: "Test", image: nil)
+        let batch = await UnifiedSourceSearch.runReported(query: "test", sourceIDs: ["partial", "blocked", "empty"]) { id, _ in
+            if id == "empty" { return SourceSearchObservation(cards: []) }
+            return SourceSearchObservation(cards: id == "partial" ? [card] : [], issue: diagnostic.message, diagnostic: diagnostic)
+        }
+        XCTAssertEqual(batch.results.map(\.sourceID), ["partial"])
+        XCTAssertEqual(batch.reports.map(\.count), [1, 0, 0])
+        XCTAssertEqual(batch.reports[0].diagnostic, diagnostic)
+        XCTAssertEqual(batch.reports[1].diagnostic, diagnostic)
+        XCTAssertNotNil(batch.reports[1].failure)
+        XCTAssertNil(batch.reports[2].failure)
+    }
+
     func testCompatibilityStatus() throws {
         let bytes = Data("""
         {"moduleId":"demo","contentType":"video","packageUrl":"https://example.com/demo.zip","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","signature":"unverified","compatibility":{"contractVersion":4}}

@@ -172,3 +172,8 @@ Repository format reference: https://synthetiq.uk/modules/
 - Loads details and episodes independently, retains successful results, and supports retrying a title.
 - Classifies WebKit JavaScript exceptions without exposing script-controlled error strings; standard fetch exposes the response URL and CommonJS default exports are supported.
 - Accept supports bounded standard MIME negotiation. Credential, custom playback header, redirect and streaming restrictions remain unchanged. Repository installation does not establish runtime or playback compatibility with external packages.
+
+### 0.15.2 — Combined catalogue diagnostics
+- Search, Discover and Source Health preserve request diagnostics and expose an explicit permission review link for locally reviewed sources.
+- Reports a bridge error even if a module catches it and returns an empty catalogue; partial results remain visible. Empty or degraded results are not cached.
+- No package, request, media or publisher authorization restrictions are relaxed.

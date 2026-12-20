@@ -49,7 +49,14 @@ struct DiscoverSourcesView: View {
                                         Spacer()
                                         NavigationLink("Browse") { NetworkDemoView(installed: item, grant: grant) }.font(.subheadline)
                                     }
-                                    if let failure = report.failure { Text(failure).font(.caption).foregroundStyle(.orange) }
+                                    if let failure = report.failure {
+                                        Text(failure).font(.caption).foregroundStyle(.orange)
+                                        if !grant.publisherVerified, report.diagnostic?.reason == .endpoint {
+                                            NavigationLink("Review source permissions") {
+                                                LocalModuleReviewView(item: item, initialScope: grant.payload, suggestedRoute: report.diagnostic?.suggestedRoute)
+                                            }.font(.subheadline)
+                                        }
+                                    }
                                     else if report.count == 0 { Text("No titles returned").foregroundStyle(.secondary) }
                                     LazyVGrid(columns: columns, spacing: 12) {
                                         ForEach(batch.results.filter { $0.sourceID == item.id }, id: \.card.id) { result in
@@ -86,15 +93,17 @@ struct DiscoverSourcesView: View {
         busy = true
         task = Task { @MainActor in
             defer { busy = false; current = "" }
-            let result = await UnifiedSourceSearch.run(query: "", sourceIDs: items.map(\.id), allowEmpty: true) { id, _ in
+            let result = await UnifiedSourceSearch.runReported(query: "", sourceIDs: items.map(\.id), allowEmpty: true) { id, _ in
                 guard let item = items.first(where: { $0.id == id }), let grant = grants[id], packages.sessionGrants[id] == grant else { throw ModuleGrantError.invalid }
                 current = item.manifest.name
-                if useCache, let cached = packages.cachedCards("", grant: grant) { return cached }
+                if useCache, let cached = packages.cachedCards("", grant: grant), !cached.isEmpty { return SourceSearchObservation(cards: cached) }
                 let engine = try IsolatedModulePreview(authorizedPackage: packages.load(item), grant: grant)
                 try await engine.prepare()
-                let cards: [ModuleCard]
-                if engine.supportsDiscovery { cards = try await engine.discoveryHome().sections.flatMap(\.items) } else { cards = try await engine.search("") }
-                packages.cacheCards(cards, query: "", grant: grant); return cards
+                let observation = await engine.catalogueObservation("", preferDiscovery: true)
+                if observation.issue == nil && !observation.cards.isEmpty {
+                    packages.cacheCards(observation.cards, query: "", grant: grant)
+                }
+                return observation
             }
             if !Task.isCancelled { batch = result }
         }

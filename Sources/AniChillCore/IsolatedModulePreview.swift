@@ -62,6 +62,21 @@ public final class IsolatedModulePreview: NSObject, WKNavigationDelegate {
             view.loadHTMLString(html, baseURL: nil)
         }
     }
+    /// Report bridge failures even when module JavaScript catches them and returns an empty or partial catalogue.
+    public func catalogueObservation(_ query: String, preferDiscovery: Bool = false) async -> SourceSearchObservation {
+        do {
+            let cards: [ModuleCard]
+            if preferDiscovery && query.isEmpty && supportsDiscovery {
+                cards = try await discoveryHome().sections.flatMap(\.items)
+            } else {
+                cards = try await search(query)
+            }
+            return SourceSearchObservation(cards: cards, issue: transportIssue, diagnostic: deniedRequest)
+        } catch {
+            return SourceSearchObservation(cards: [], issue: SourceFailure.message(stage: "Catalogue", error: error, transport: transportIssue), diagnostic: deniedRequest)
+        }
+    }
+
     public func search(_ query: String) async throws -> [ModuleCard] {
         try await invoke("searchResults", arguments: [String(query.prefix(200))])
     }

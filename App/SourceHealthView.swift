@@ -34,6 +34,11 @@ struct SourceHealthView: View {
                         if let failure = report.failure {
                             Label("Check failed", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                             Text(failure).font(.caption).textSelection(.enabled)
+                            if let grant = packages.sessionGrants[module.id], !grant.publisherVerified, report.diagnostic?.reason == .endpoint {
+                                NavigationLink("Review source permissions") {
+                                    LocalModuleReviewView(item: module, initialScope: grant.payload, suggestedRoute: report.diagnostic?.suggestedRoute)
+                                }
+                            }
                         } else {
                             Label("Catalogue responded", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                             Text("\(report.count) titles returned").font(.caption).foregroundStyle(.secondary)
@@ -52,13 +57,12 @@ struct SourceHealthView: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         task = Task { @MainActor in
             defer { running = false; current = "" }
-            let response = await UnifiedSourceSearch.run(query: term, sourceIDs: items.map(\.id), allowEmpty: true) { id, term in
+            let response = await UnifiedSourceSearch.runReported(query: term, sourceIDs: items.map(\.id), allowEmpty: true) { id, term in
                 guard let item = items.first(where: { $0.id == id }), let grant = grants[id], packages.sessionGrants[id] == grant else { throw ModuleGrantError.invalid }
                 current = item.manifest.name
                 let engine = try IsolatedModulePreview(authorizedPackage: packages.load(item), grant: grant)
                 try await engine.prepare()
-                if term.isEmpty && engine.supportsDiscovery { return try await engine.discoveryHome().sections.flatMap(\.items) }
-                return try await engine.search(term)
+                return await engine.catalogueObservation(term, preferDiscovery: true)
             }
             if !Task.isCancelled { batch = response; checkedAt = Date() }
         }

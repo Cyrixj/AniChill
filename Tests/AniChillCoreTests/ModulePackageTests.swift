@@ -103,6 +103,20 @@ final class ModulePackageTests: XCTestCase {
         let details = try await runtime.details("motion")
         XCTAssertEqual(details.genres, ["Animation"])
         XCTAssertEqual(details.year, 2026)
+        let blockedSource = """
+        async function searchResults(q) {
+          try { await fetch("https://example.com/api/catalog?query=test"); } catch (_) {}
+          return [];
+        }
+        """
+        let blocked = try ModulePackageInspector.inspect(zip([("video/module.json", manifest), ("video/index.js", blockedSource)]))
+        let blockedRuntime = try IsolatedModulePreview(reviewedFixture: blocked, pinnedDigest: blocked.digest, broker: ModuleFetchBroker())
+        try await blockedRuntime.prepare()
+        let observation = await blockedRuntime.catalogueObservation("test")
+        XCTAssertTrue(observation.cards.isEmpty)
+        XCTAssertNotNil(observation.issue)
+        XCTAssertEqual(observation.diagnostic?.reason, .endpoint)
+        XCTAssertFalse(observation.issue?.contains("query=test") ?? true)
     }
 
     func testFlatArchiveFormat() throws {

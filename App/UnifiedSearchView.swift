@@ -57,7 +57,14 @@ struct UnifiedSearchView: View {
                     ForEach(batch.reports, id: \.sourceID) { report in
                         if let item = active.first(where: { $0.id == report.sourceID }), let grant = packages.sessionGrants[item.id] {
                             Section(item.manifest.name) {
-                                if let failure = report.failure { Text(failure).foregroundStyle(.orange).font(.caption) }
+                                if let failure = report.failure {
+                                    Text(failure).foregroundStyle(.orange).font(.caption)
+                                    if !grant.publisherVerified, report.diagnostic?.reason == .endpoint {
+                                        NavigationLink("Review source permissions") {
+                                            LocalModuleReviewView(item: item, initialScope: grant.payload, suggestedRoute: report.diagnostic?.suggestedRoute)
+                                        }
+                                    }
+                                }
                                 else if report.count == 0 { Text("No matches").foregroundStyle(.secondary) }
                                 ForEach(batch.results.filter { $0.sourceID == item.id }, id: \.card.id) { result in
                                     NavigationLink(result.card.title) {
@@ -82,15 +89,18 @@ struct UnifiedSearchView: View {
         busy = true; batch = nil
         task = Task { @MainActor in
             defer { busy = false; currentSource = "" }
-            let result = await UnifiedSourceSearch.run(query: term, sourceIDs: items.map(\.id)) { id, term in
+            let result = await UnifiedSourceSearch.runReported(query: term, sourceIDs: items.map(\.id)) { id, term in
                 guard let item = items.first(where: { $0.id == id }), let grant = grants[id],
                       packages.sessionGrants[id] == grant else { throw ModuleGrantError.invalid }
                 currentSource = item.manifest.name
-                if let cached = packages.cachedCards(term, grant: grant) { return cached }
+                if let cached = packages.cachedCards(term, grant: grant), !cached.isEmpty { return SourceSearchObservation(cards: cached) }
                 let engine = try IsolatedModulePreview(authorizedPackage: packages.load(item), grant: grant)
                 try await engine.prepare()
-                do { let cards = try await engine.search(term); packages.cacheCards(cards, query: term, grant: grant); return cards }
-                catch { throw ModuleRuntimeError.rejected(SourceFailure.message(stage: "Module search", error: error, transport: engine.transportIssue)) }
+                let observation = await engine.catalogueObservation(term)
+                if observation.issue == nil && !observation.cards.isEmpty {
+                    packages.cacheCards(observation.cards, query: term, grant: grant)
+                }
+                return observation
             }
             if !Task.isCancelled { batch = result }
         }
