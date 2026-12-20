@@ -79,7 +79,7 @@ final class AppState: ObservableObject {
         if let data = defaults.data(forKey: "downloadFailures"), let saved = try? JSONDecoder().decode([UUID:String].self, from: data) { downloadFailures = saved }
 
     }
-    func restoreDownloads() async { await hls.restore() }
+    func restoreDownloads() async { await hls.restore(); resumeQueue() }
     private func persistQueue() {
         defaults.set(try? JSONEncoder().encode(downloadQueue), forKey: "downloadQueue")
         defaults.set(try? JSONEncoder().encode(downloadFailures), forKey: "downloadFailures")
@@ -107,7 +107,7 @@ final class AppState: ObservableObject {
         persistQueue()
     }
     func enqueue(_ item: MediaItem) {
-        guard offlineURL(for: item) == nil, !downloadQueue.contains(item.id), !hls.isDownloading(item.id), item.url.scheme == "https" else { return }
+        guard offlineURL(for: item) == nil, directDownloadID != item.id, !downloadQueue.contains(item.id), !hls.isDownloading(item.id), item.url.scheme == "https" else { return }
         guard ["mp4","mov","m4v","m3u8"].contains(item.url.pathExtension.lowercased()) else { downloadFailures[item.id] = "Unsupported offline media format."; persistQueue(); return }
         downloadFailures.removeValue(forKey: item.id)
         downloadQueue.append(item.id); persistQueue(); resumeQueue()

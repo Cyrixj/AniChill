@@ -45,20 +45,29 @@ enum EpisodeContinuation {
             guard let selected = stream.selecting($0), selected.validatedURL != excludeURL else { return false }
             return grant.map { $0.approvedMediaRequest(selected) != nil } ?? (ModuleFetchBroker.approvedStream(selected) != nil)
         }
-        guard let choice = LocalWatch.preferredChoice(choices, label: item.qualityLabel), let selected = stream.selecting(choice) else {
-            throw ModuleRuntimeError.rejected("No approved stream is available for the next episode.")
+        guard let preferred = LocalWatch.preferredChoice(choices, label: item.qualityLabel) else {
+            throw ModuleRuntimeError.rejected("No approved stream is available for the episode.")
         }
-        let request: ApprovedMediaRequest
-        if let grant {
-            guard packages.sessionGrants[sourceID] == grant else { throw ModuleGrantError.invalid }
-            request = try await grant.prepareMediaRequest(selected)
-            guard packages.sessionGrants[sourceID] == grant else { throw ModuleGrantError.invalid }
-        } else {
-            guard let approved = ModuleFetchBroker.approvedStream(selected) else { throw ModuleGrantError.unsupportedURL }
-            request = ApprovedMediaRequest(url: approved)
+        for choice in [preferred] + choices.filter({ $0 != preferred }) {
+            try Task.checkCancellation()
+            guard let selected = stream.selecting(choice) else { continue }
+            if let grant, packages.sessionGrants[sourceID] != grant { throw ModuleGrantError.invalid }
+            do {
+                let request: ApprovedMediaRequest
+                if let grant { request = try await grant.prepareMediaRequest(selected) }
+                else {
+                    guard let approved = ModuleFetchBroker.approvedStream(selected) else { continue }
+                    request = ApprovedMediaRequest(url: approved)
+                }
+                try Task.checkCancellation()
+                if let grant, packages.sessionGrants[sourceID] != grant { throw ModuleGrantError.invalid }
+                let key = LocalEpisodeKey(title: info.key.title, reference: nextRef, language: info.key.language)
+                return Result(request: request, info: .init(key: key, seriesTitle: info.seriesTitle, episodeTitle: nextTitle, number: nextNumber), quality: choice.label)
+            } catch {
+                try Task.checkCancellation()
+                if let grant, packages.sessionGrants[sourceID] != grant { throw ModuleGrantError.invalid }
+            }
         }
-        try Task.checkCancellation()
-        let key = LocalEpisodeKey(title: info.key.title, reference: nextRef, language: info.key.language)
-        return Result(request: request, info: .init(key: key, seriesTitle: info.seriesTitle, episodeTitle: nextTitle, number: nextNumber), quality: choice.label)
+        throw ModuleRuntimeError.rejected("All approved stream alternatives failed validation.")
     }
 }

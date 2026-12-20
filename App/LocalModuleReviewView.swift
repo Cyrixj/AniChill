@@ -19,10 +19,40 @@ struct LocalModuleReviewView: View {
     @State private var grant: VerifiedModuleGrant?
     @State private var failure: String?
     @State private var codePage = 0
+    @State private var showingQuickReview = false
+    @State private var quickProposal: VerifiedModuleGrant?
 
     var body: some View {
         List {
-            Section("Package review") {
+            Section {
+                Button {
+                    do {
+                        guard let package else { return }
+                        quickProposal = try QuickReview.proposal(for: package)
+                        showingQuickReview = true
+                    } catch { failure = "Quick Review cannot approve this declaration. Use detailed review below. " + error.localizedDescription }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.shield.fill").font(.title2)
+                        VStack(alignment: .leading) {
+                            Text("Quick Review").font(.headline)
+                            Text("Review one permission summary, then approve and remember.").font(.caption)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                    }
+                    .padding(.vertical, 6)
+                }.buttonStyle(.borderedProminent).tint(.teal).disabled(package == nil)
+                if packages.sessionGrants[item.id] != nil {
+                    NavigationLink("Open enabled source") {
+                        if let active = packages.sessionGrants[item.id] {
+                            NetworkDemoView(installed: item, grant: active, initialCard: initialCard)
+                        }
+                    }
+                }
+                if let failure { Text(failure).font(.caption).foregroundStyle(.orange) }
+            }
+            Section("Detailed package review") {
                 Text("Publisher not verified. Only approve code you trust and media you have permission to access. Approving enables the source for this app session. You can remember the reviewed permissions separately.")
                 Text(item.sha256).font(.caption.monospaced()).textSelection(.enabled)
                 if let package {
@@ -147,6 +177,51 @@ struct LocalModuleReviewView: View {
                 if let failure { Text(failure).foregroundStyle(.red) }
             }
         }.navigationTitle("Review source")
+            .sheet(isPresented: $showingQuickReview) {
+                if let proposal = quickProposal {
+                    NavigationStack {
+                        List {
+                            Section {
+                                Label(item.manifest.name, systemImage: "checkmark.shield").font(.headline)
+                                LabeledContent("Package version", value: item.manifest.moduleVersion)
+                                LabeledContent("Integrity", value: item.catalogueHashMatched ? "Catalogue digest matched" : "Local digest checked")
+                                LabeledContent("Publisher", value: "Not independently verified")
+                                Text("Only the permissions below are approved. Unlisted requests remain blocked.").font(.footnote)
+                                Text(item.sha256).font(.caption.monospaced()).textSelection(.enabled)
+                            }
+                            Section("Requested permissions") {
+                                let entries = QuickReview.entries(proposal.payload)
+                                if entries.isEmpty { Text("No network permissions declared. The source may not work until you review its endpoints.") }
+                                ForEach(entries, id: \.self) { entry in Text(entry).font(.caption.monospaced()).textSelection(.enabled) }
+                                if package?.manifest.config.requestedPermissions == nil {
+                                    Text("Legacy module: only its declared exact base URL (if any) is proposed. Additional requests need detailed review.").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            if let previous = packages.rememberedScope(item) ?? packages.previousReviewedScope(item) {
+                                let delta = QuickReview.changes(from: previous, to: proposal.payload)
+                                Section("Changes since last approval") {
+                                    if previous.sha256 != proposal.payload.sha256 { Label("Package changed; fresh approval required.", systemImage: "exclamationmark.shield").foregroundStyle(.orange) }
+                                    if delta.added.isEmpty && delta.removed.isEmpty { Text("No network permission changes.") }
+                                    ForEach(delta.added, id: \.self) { Text("Added: " + $0).foregroundStyle(.orange).font(.caption) }
+                                    ForEach(delta.removed, id: \.self) { Text("Removed: " + $0).font(.caption).foregroundStyle(.secondary) }
+                                }
+                            }
+                            Section {
+                                Text("I trust my selected source and accept responsibility for selecting it and using only media I am authorized to access.").font(.footnote)
+                                Button("Approve, remember & enable") {
+                                    do {
+                                        try packages.approveAndRemember(item, grant: proposal)
+                                        showingQuickReview = false
+                                        failure = nil
+                                    } catch { failure = error.localizedDescription }
+                                }.buttonStyle(.borderedProminent).tint(.teal)
+                                if let failure { Text(failure).font(.caption).foregroundStyle(.orange) }
+                            }
+                        }.navigationTitle("Quick Review")
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Detailed review") { showingQuickReview = false } } }
+                    }
+                }
+            }
             .task {
                 do {
                     package = try packages.load(item)
