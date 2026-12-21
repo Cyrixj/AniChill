@@ -1,0 +1,37 @@
+# AniChill 1.0 status
+
+Branch `rebuild/1.0`. The 0.x release on `main` is untouched. The new app has its own identifier, `com.anichill.next`, so it installs beside the old one and doesn't share its data.
+
+## How things were checked
+
+| Area | Unit tests | iOS 26 Simulator, real playback | Live services | Physical device |
+|---|---|---|---|---|
+| Synthetiq repository import and signature check | yes | yes, through the interface | yes | not yet |
+| Module contract (search, details, episodes, streams, discovery, live) | yes | yes | DW Live, Open Cinema | not yet |
+| Quick Review, remembered approval, changed permissions | yes | yes | – | not yet |
+| HLS and MP4 playback, tracks, captions, quality, resume | yes | yes | yes | not yet |
+| Fallback, refresh, dying streams, second source | yes | yes, with deliberately broken streams | – | not yet |
+| Next episode, skip buttons | – | yes, fixture times | AniSkip not exercised | not yet |
+| HLS and MP4 downloads, pause, restart, offline playback | yes | yes | MP4 from the Internet Archive | not yet |
+| AniList browsing and search | – | yes | yes | not yet |
+| Library and restart | yes | yes | – | not yet |
+| iPhone and iPad layout | – | screens open and respond | – | not yet |
+
+"Restart" in the download tests is a new download manager on the same files. The library and playback position were checked across a real relaunch.
+
+## Needs a real iPhone or iPad
+
+Picture in Picture, AirPlay, lock screen controls, downloads continuing while the app is closed, turning to landscape, long sessions, and behaviour on mobile data.
+
+## Not verified
+
+- **Third-party modules other than DW Live.** The contract is implemented and tested, but most anime modules in the Synthetiq catalogue appear to use unlicensed streaming sites. They haven't been run, tuned or debugged, so none is claimed to work. The app's own source test shows where a module stops.
+- **AniList sign-in and sync.** It needs a client ID from the owner's AniList account.
+- **Sub and dub switching** with a live source; it's covered by fixtures only.
+
+## Known limits
+
+- One playback engine, AVPlayer. A second engine (KSPlayer or VLC) was considered: the module contract only delivers HLS and MP4, which AVPlayer handles with AirPlay, Picture in Picture and offline HLS. A second one would add tens of megabytes and a GPL or LGPL licence. Worth revisiting if real streams fail with "a format iOS can't play".
+- A module stuck in an endless loop times out and is replaced, but its thread can't be stopped until the app closes.
+- Changing HLS quality by hand reopens the stream at the same point, with a short pause.
+- No tvOS target. The three libraries are free of UIKit so one can be added.

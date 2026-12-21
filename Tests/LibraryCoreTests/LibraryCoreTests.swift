@@ -64,6 +64,23 @@ final class LibraryCoreTests: XCTestCase {
         XCTAssertNil(stale)
     }
 
+    func testLargeLibraryStaysFast() async throws {
+        let store = try LibraryStore(url: nil)
+        for id in 1...300 {
+            try await store.save(title(id, "Title \(id)", episodes: 24))
+            for episode in 1...12 {
+                try await store.record(WatchProgress(titleKey: "anilist:\(id)", episode: Double(episode), position: 300, duration: 1400,
+                                                     updatedAt: Date(timeIntervalSince1970: Double(id * 100 + episode))))
+            }
+        }
+        let started = Date()
+        let entries = try await store.continueWatching()
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertEqual(entries.count, 20)
+        XCTAssertEqual(entries.first?.title.key, "anilist:300")
+        XCTAssertLessThan(elapsed, 0.25, "3,600 saved episodes")
+    }
+
     func testTitleMatching() {
         func same(_ a: String, _ b: String) -> Bool { TitleMatcher.similarity(a, b) >= TitleMatcher.confident }
         XCTAssertTrue(same("Attack on Titan", "Attack on Titan (Dub)"))

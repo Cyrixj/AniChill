@@ -209,7 +209,7 @@ private struct HeroPage: View {
                 Text(title.genres.prefix(3).joined(separator: "  /  ")).font(.caption.weight(.semibold)).foregroundStyle(Color(artwork: title.accent) ?? Theme.accent)
                 Text(title.name).font(.display(sizeClass == .regular ? 44 : 30)).lineLimit(3).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
                 if let summary = title.summary { Text(summary).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2) }
-                NavigationLink(value: Route.title(title)) { Label("Watch", systemImage: "play.fill") }.buttonStyle(MainButtonStyle()).padding(.top, 4)
+                NavigationLink(value: Route.title(title)) { Label("View details", systemImage: "info.circle") }.buttonStyle(MainButtonStyle()).padding(.top, 4)
             }
             .frame(maxWidth: 560, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.bottom, 26)
         }

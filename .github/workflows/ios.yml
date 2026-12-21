@@ -86,21 +86,21 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData \
-            -only-testing:AniChillTests -resultBundlePath integration.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE"
+            -only-testing:AniChillTests -resultBundlePath integration.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured"
       - name: Whole-app journeys
         id: journeys
         continue-on-error: true
         run: |
           set -o pipefail
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData \
-            -only-testing:AniChillUITests -resultBundlePath journeys.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE"
+            -only-testing:AniChillUITests -resultBundlePath journeys.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured"
       - name: iPad layout
         if: always()
         continue-on-error: true
         run: |
           xcrun simctl shutdown all; xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PAD" -derivedDataPath DerivedData \
-            -only-testing:AniChillUITests/JourneyTests/testAnimePageAndSettings -resultBundlePath pad.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE"
+            -only-testing:AniChillUITests/JourneyTests/testAnimePageAndSettings -resultBundlePath pad.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured"
       - name: Collect screenshots
         if: always()
         run: |

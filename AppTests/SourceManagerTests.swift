@@ -48,6 +48,26 @@ final class SourceManagerTests: XCTestCase {
         XCTAssertNil(third.approval(for: "anichill-open-cinema"))
     }
 
+    func testUpdateAsksOnlyAboutWhatChanged() async throws {
+        func file(_ name: String) throws -> Data { try Data(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "zip"))) }
+        let manager = try await manager()
+        try await manager.install([manager.inspect(archive), manager.inspect(file("updating-1"))])
+        await manager.setEnabled(manager.modules[1], false)
+        await manager.setEnabled(manager.modules[1], true)
+        var found = try await manager.search("x", in: "fixture-updating")
+        XCTAssertEqual(found.map(\.title), ["Version one"])
+
+        let update = try await manager.inspect(file("updating-2"))
+        XCTAssertEqual(update.need, .changed(["Connects to new.example.net"]))
+        XCTAssertEqual(update.replacing, "1.1.0")
+        found = try await manager.search("y", in: "fixture-updating")
+        XCTAssertEqual(found.map(\.title), ["Version one"], "nothing changes before approval")
+        try await manager.install([update])
+        XCTAssertEqual(manager.modules.map(\.id), ["anichill-open-cinema", "fixture-updating"], "its place in the order is kept")
+        found = try await manager.search("x", in: "fixture-updating")
+        XCTAssertEqual(found.map(\.title), ["Version two"])
+    }
+
     func testMatchingAndCombinedSearch() async throws {
         let manager = try await manager()
         try await manager.install([manager.inspect(archive)])

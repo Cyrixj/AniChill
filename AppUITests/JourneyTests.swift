@@ -52,7 +52,7 @@ final class JourneyTests: XCTestCase {
     func testDiscoverPlayAndResume() {
         app.launchArguments = ["-uitest", "-opencinema"]
         app.launch()
-        XCTAssertTrue(app.buttons["Watch"].firstMatch.waitForExistence(timeout: 40), "home feed")
+        XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 40), "home feed")
         sleep(3)
         shot("01-home")
         app.swipeUp()
@@ -102,8 +102,8 @@ final class JourneyTests: XCTestCase {
     func testAnimePageAndSettings() {
         app.launchArguments = ["-uitest", "-opencinema"]
         app.launch()
-        XCTAssertTrue(app.buttons["Watch"].firstMatch.waitForExistence(timeout: 40))
-        app.buttons["Watch"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 40))
+        app.buttons["View details"].firstMatch.tap()
         sleep(6)
         shot("11-anime-title")
         app.swipeUp()
@@ -152,6 +152,15 @@ final class JourneyTests: XCTestCase {
         shot("23-live-channels")
         channel.tap()
         expectPlayback("24-live-player", live: true)
+    }
+
+    func testLaunchTime() {
+        let options = XCTMeasureOptions()
+        options.iterationCount = 3
+        measure(metrics: [XCTApplicationLaunchMetric()], options: options) {
+            app.launchArguments = ["-uitest", "-keep"]
+            app.launch()
+        }
     }
 
     func testDownloadFromTheApp() {

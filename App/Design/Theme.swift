@@ -115,7 +115,7 @@ struct QuietButtonStyle: ButtonStyle {
         configuration.label
             .font(.headline).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
             .padding(.horizontal, 20).frame(minHeight: 50)
-            .glass(interactive: true)
+            .glass(interactive: true).contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.8 : 1)
     }
 }
@@ -131,7 +131,7 @@ struct RoundIconButton: View {
             Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(isOn ? Theme.accent : Theme.text)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 50, height: 50).glass(in: Circle(), interactive: true)
+                .frame(width: 50, height: 50).glass(in: Circle(), interactive: true).contentShape(Circle())
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(label)
