@@ -391,7 +391,11 @@ struct PlayerScreen: View {
                 .background { LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom) }
                 .allowsHitTesting(false)
                 Spacer()
-                if !player.isLive { edgeTimeline }
+                if !player.isLive {
+                    edgeTimeline.background(alignment: .bottom) {
+                        LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom).frame(height: 120).allowsHitTesting(false)
+                    }
+                }
             }
             .padding(.horizontal, bar)
             HStack(spacing: 0) {
@@ -464,7 +468,7 @@ struct PlayerScreen: View {
                     Rectangle().fill(.white.opacity(0.4)).frame(width: proxy.size.width * min(1, player.buffered / length))
                     Rectangle().fill(tint).frame(width: proxy.size.width * shown)
                 }
-                .frame(height: scrub == nil ? 6 : 14).clipShape(Capsule()).padding(.bottom, scrub == nil ? 14 : 10)
+                .frame(height: scrub == nil ? 6 : 14).clipShape(Capsule()).shadow(color: .black.opacity(0.6), radius: 3).padding(.bottom, scrub == nil ? 14 : 10)
                 if let scrub {
                     Text(clock(scrub)).font(.title3.weight(.bold).monospacedDigit()).padding(.horizontal, 12).padding(.vertical, 6).background(.black.opacity(0.75), in: Capsule())
                         .fixedSize().frame(width: 100).offset(x: min(proxy.size.width - 100, max(0, proxy.size.width * shown - 50)), y: -36)
