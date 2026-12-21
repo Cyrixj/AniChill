@@ -133,6 +133,7 @@ final class LibraryCoreTests: XCTestCase {
         let home = try await client.home()
         print("LIVE home: trending \(home.trending.count), season \(home.season.count), popular \(home.popular.count), top \(home.topRated.count), upcoming \(home.upcoming.count)")
         print("LIVE trending: \(home.trending.prefix(4).map(\.name)); banners \(home.trending.filter { $0.banner != nil }.count); top: \(home.topRated.prefix(4).map(\.name))")
+        print("LIVE season: \(home.season.prefix(6).map(\.name)), with posters \(home.season.filter { $0.poster != nil }.count)")
         for row in [home.trending, home.season, home.popular, home.topRated, home.upcoming] { XCTAssertGreaterThan(row.count, 5) }
         let next = try await client.upcomingEpisodes()
         print("LIVE next episodes: \(next.count) \(next.prefix(5).map { "\($0.title.name) \($0.airsAt)" })")

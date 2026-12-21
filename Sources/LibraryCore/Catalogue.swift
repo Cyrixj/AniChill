@@ -110,11 +110,11 @@ public actor CatalogueClient {
 
     // MARK: Queries
 
-    public func home(force: Bool = false) async throws -> HomeFeed {
+    public func home(now: Date = Date(), force: Bool = false) async throws -> HomeFeed {
         let age: TimeInterval = force ? 0 : 3 * 3600
         // Trending is the one row the page can't do without.
         async let trending = list("trending/anime", [("limit", "20")], maxAge: age)
-        async let season = try? list("anime", [("filter[status]", "current"), ("sort", "-userCount")], maxAge: age)
+        async let season = try? list("anime", Self.seasonItems(now), maxAge: age)
         async let popular = try? list("anime", [("sort", "-userCount")], maxAge: age)
         async let top = try? list("anime", [("sort", "-averageRating")], maxAge: age)
         async let upcoming = try? list("anime", [("filter[status]", "upcoming"), ("sort", "-userCount")], maxAge: age)
@@ -125,16 +125,26 @@ public actor CatalogueClient {
     /// Shows that are airing now with a known next broadcast, soonest first.
     public func upcomingEpisodes(now: Date = Date(), force: Bool = false) async throws -> [AiringEpisode] {
         let age: TimeInterval = force ? 0 : 2 * 3600
-        let filter = [("filter[status]", "current"), ("sort", "-userCount")]
-        async let first = list("anime", filter, maxAge: age)
-        async let second = try? list("anime", filter, page: 2, maxAge: age)
-        async let third = try? list("anime", filter, page: 3, maxAge: age)
-        let titles = try await first.titles + (second?.titles ?? []) + (third?.titles ?? [])
+        let airing = [("filter[status]", "current"), ("sort", "-userCount")], season = Self.seasonItems(now)
+        async let first = list("anime", airing, maxAge: age)
+        async let second = try? list("anime", airing, page: 2, maxAge: age)
+        async let third = try? list("anime", season, maxAge: age)
+        async let fourth = try? list("anime", season, page: 2, maxAge: age)
+        async let fifth = try? list("anime", season, page: 3, maxAge: age)
+        let titles = try await first.titles + (second?.titles ?? []) + (third?.titles ?? []) + (fourth?.titles ?? []) + (fifth?.titles ?? [])
         var seen = Set<String>()
         return titles.compactMap { title -> AiringEpisode? in
             guard let at = title.nextAirsAt, at > now, seen.insert(title.key).inserted else { return nil }
             return AiringEpisode(title: title, airsAt: at)
         }.sorted { $0.airsAt < $1.airsAt }
+    }
+
+    /// Kitsu's "current" status also covers shows that ended long ago, so the
+    /// season itself is the better question.
+    static func seasonItems(_ date: Date) -> [(String, String)] {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: date)
+        let season = ["winter", "spring", "summer", "fall"][((parts.month ?? 1) - 1) / 3]
+        return [("filter[seasonYear]", String(parts.year ?? 2026)), ("filter[season]", season), ("sort", "-userCount")]
     }
 
     public func browse(_ filter: BrowseFilter, page: Int = 1) async throws -> TitlePage {

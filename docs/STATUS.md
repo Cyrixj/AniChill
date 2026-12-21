@@ -13,7 +13,7 @@ Branch `rebuild/1.0`. The 0.x release on `main` is untouched. The new app has it
 | Fallback, refresh, dying streams, second source | yes | yes, with deliberately broken streams | – | not yet |
 | Next episode, skip buttons | – | yes, fixture times | AniSkip not exercised | not yet |
 | HLS and MP4 downloads, pause, restart, offline playback | yes | yes | MP4 from the Internet Archive | not yet |
-| AniList browsing and search | – | yes | yes | not yet |
+| Kitsu browsing and search | – | yes | yes | not yet |
 | Library and restart | yes | yes | – | not yet |
 | iPhone and iPad layout | – | screens open and respond | – | not yet |
 
@@ -26,11 +26,12 @@ Startup speed (the simulator in CI takes 2.6 to 5.5 seconds with a debug build, 
 ## Not verified
 
 - **Third-party modules other than DW Live.** The contract is implemented and tested, but most anime modules in the Synthetiq catalogue appear to use unlicensed streaming sites. They haven't been run, tuned or debugged, so none is claimed to work. The app's own source test shows where a module stops.
-- **AniList sign-in and sync.** It needs a client ID from the owner's AniList account.
 - **Sub and dub switching** with a live source; it's covered by fixtures only.
 
 ## Known limits
 
+- AniList was removed completely, sign-in and catalogue. Kitsu replaces it. Kitsu lists the next broadcast for only a few shows, so the schedule is short; it has no list of recently aired episodes and no recommendations, so "More like this" is based on shared genres.
+- Approving a source is an acceptance of responsibility, shown on Quick Review and dated in the source's settings. Third-party modules are not bundled or preselected.
 - One playback engine, AVPlayer. A second engine (KSPlayer or VLC) was considered: the module contract only delivers HLS and MP4, which AVPlayer handles with AirPlay, Picture in Picture and offline HLS. A second one would add tens of megabytes and a GPL or LGPL licence. Worth revisiting if real streams fail with "a format iOS can't play".
 - A module stuck in an endless loop times out and is replaced, but its thread can't be stopped until the app closes.
 - Changing HLS quality by hand reopens the stream at the same point, with a short pause.

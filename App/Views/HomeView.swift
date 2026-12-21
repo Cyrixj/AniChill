@@ -14,7 +14,7 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
-                if let feed { HeroCarousel(titles: Array(feed.trending.prefix(6))) } else if problem == nil { HeroSkeleton() } else { Color.clear.frame(height: 70) }
+                if let feed { HeroCarousel(titles: Array((feed.season.isEmpty ? feed.trending : feed.season).prefix(6))) } else if problem == nil { HeroSkeleton() } else { Color.clear.frame(height: 70) }
                 if model.isReady, sources.modules.isEmpty { addSourceCard }
                 if !entries.isEmpty {
                     Shelf(name: "Continue watching") {
@@ -31,10 +31,10 @@ struct HomeView: View {
                     InlineProblem(message: problem) { Task { await load(force: true) } }.padding(.horizontal, Theme.gutter)
                 }
                 if let feed {
-                    if !aired.isEmpty { airedShelf }
-                    PosterShelf(name: "Trending now", titles: feed.trending, ranked: true)
+                    if aired.count > 2 { airedShelf }
+                    PosterShelf(name: "This season", titles: feed.season, ranked: true)
                     if let suggestions { PosterShelf(name: suggestions.reason, titles: suggestions.titles) }
-                    PosterShelf(name: "Airing this season", titles: feed.season, route: .browse(name: "Airing now", BrowseFilter(status: "RELEASING", sort: .popular)))
+                    PosterShelf(name: "Trending on Kitsu", titles: feed.trending)
                     genres
                     PosterShelf(name: "Most popular", titles: feed.popular, route: .browse(name: "Most popular", BrowseFilter(sort: .popular)))
                     PosterShelf(name: "Highest rated", titles: feed.topRated, route: .browse(name: "Highest rated", BrowseFilter(sort: .score)))
