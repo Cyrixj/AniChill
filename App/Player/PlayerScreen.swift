@@ -18,6 +18,11 @@ struct PlayerScreen: View {
     @State private var bounce: (forward: Bool, id: UUID)?
     @State private var isLocked = false
 
+    /// Hold anywhere on the picture, then slide: how far the finger has moved.
+    @GestureState private var slide: CGFloat?
+    @State private var hold: (from: Double, to: Double)?
+    @State private var holdIsOver = false
+    @State private var holdTask: Task<Void, Never>?
     /// The whole display, and whether the camera cutout is on its left.
     @State private var screen = CGSize.zero
     @State private var cutoutOnLeft = true
@@ -56,6 +61,7 @@ struct PlayerScreen: View {
             }
             if !isLocked, panel == nil { corner }
             if let panel { sidePanel(panel) }
+            if let hold { holdReadout(hold.from, hold.to).transition(.opacity) }
             if let notice = player.notice {
                 Text(notice).font(.subheadline.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 10).glass().frame(maxHeight: .infinity, alignment: .top).padding(.top, 14)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -110,6 +116,49 @@ struct PlayerScreen: View {
         }
         .ignoresSafeArea()
         .gesture(MagnifyGesture().onEnded { value in withAnimation { player.fillsScreen = value.magnification > 1 } })
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.3).sequenced(before: DragGesture(minimumDistance: 0)).updating($slide) { value, state, _ in
+            if case .second(true, let drag) = value { state = drag?.translation.width ?? 0 }
+        })
+        .onChange(of: slide) { _, distance in slideChanged(distance) }
+        .sensoryFeedback(.impact(weight: .medium), trigger: slide != nil) { _, isHeld in isHeld && hold != nil }
+    }
+
+    /// The video keeps playing while the finger looks for a place; letting go jumps there.
+    private func slideChanged(_ distance: CGFloat?) {
+        guard let distance else {
+            guard let hold, !holdIsOver else { return }
+            holdIsOver = true
+            if abs(hold.to - hold.from) >= 1 { player.seek(to: hold.to) }
+            holdTask = Task {
+                let wait: UInt64 = ProcessInfo.processInfo.arguments.contains("-uitest") ? 5000 : 500
+                try? await Task.sleep(nanoseconds: wait * 1_000_000)
+                if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { self.hold = nil } }
+            }
+            return
+        }
+        guard !isLocked, !player.isLive, panel == nil, player.duration > 0 else { return }
+        if hold == nil || holdIsOver {
+            holdTask?.cancel()
+            holdIsOver = false
+            withAnimation(.easeOut(duration: 0.15)) { hold = (player.position, player.position) }
+        }
+        guard let from = hold?.from else { return }
+        // Across the whole screen is a quarter of the episode, so small moves stay exact.
+        let reach = min(600, max(90, player.duration * 0.25))
+        hold = (from, min(player.duration - 1, max(0, from + distance / max(1, screen.width) * reach)))
+    }
+
+    private func holdReadout(_ from: Double, _ to: Double) -> some View {
+        let change = Int((to - from).rounded())
+        return VStack(spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(clock(to)).font(.system(size: 30, weight: .heavy).width(.expanded).monospacedDigit())
+                Text((change < 0 ? "−" : "+") + clock(Double(abs(change)))).font(.headline.monospacedDigit()).foregroundStyle(tint)
+            }
+            ProgressLine(value: player.duration > 0 ? to / player.duration : 0, tint: tint).frame(width: 220)
+        }
+        .padding(.horizontal, 24).padding(.vertical, 16).background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 24))
+        .allowsHitTesting(false).accessibilityElement(children: .combine).accessibilityIdentifier("hold-readout")
     }
 
     private func side(forward: Bool) -> some View {
@@ -148,7 +197,7 @@ struct PlayerScreen: View {
                     .multilineTextAlignment(.center).shadow(color: .black, radius: 1).shadow(color: .black.opacity(0.9), radius: 4)
                     .padding(.horizontal, 40).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.trailing, panel != nil && proxy.size.width > proxy.size.height ? Self.panelWidth : 0)
-                    .padding(.bottom, usesBars ? 34 : showsControls && panel == nil ? 128 : 26)
+                    .padding(.bottom, usesBars ? (showsControls && panel == nil ? 66 : 34) : showsControls && panel == nil ? 128 : 26)
             }
             .allowsHitTesting(false)
         }
@@ -322,7 +371,7 @@ struct PlayerScreen: View {
                 Button { player.skipCurrentRange() } label: { Label(skip.kind.label, systemImage: "forward.fill") }.buttonStyle(MainButtonStyle())
             }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, usesBars ? max(28, bar - 40) : 28).padding(.bottom, showsControls && !usesBars ? 130 : 40)
+        .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, usesBars ? max(28, bar - 40) : 28).padding(.bottom, showsControls ? (usesBars ? 72 : 130) : 40)
         .animation(.spring(duration: 0.3), value: player.skip).animation(.spring(duration: 0.3), value: player.nextCountdown == nil)
     }
 
@@ -403,18 +452,22 @@ struct PlayerScreen: View {
             .buttonStyle(PressStyle()).accessibilityLabel(label)
     }
 
-    /// A thin line on the picture's lower edge that thickens under a finger.
+    /// A thin line low on the picture that thickens under a finger. It stays
+    /// clear of the edge, where a swipe belongs to the system.
     private var edgeTimeline: some View {
         GeometryReader { proxy in
             let length = max(player.duration, 0.1), shown = player.duration > 0 ? min(1, max(0, (scrub ?? player.position) / length)) : 0
             ZStack(alignment: .bottomLeading) {
                 Color.clear
-                Rectangle().fill(.black.opacity(0.55)).frame(height: scrub == nil ? 6 : 14)
-                Rectangle().fill(.white.opacity(0.35)).frame(width: proxy.size.width * min(1, player.buffered / length), height: scrub == nil ? 6 : 14)
-                Rectangle().fill(tint).frame(width: proxy.size.width * shown, height: scrub == nil ? 6 : 14)
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(.black.opacity(0.5))
+                    Rectangle().fill(.white.opacity(0.4)).frame(width: proxy.size.width * min(1, player.buffered / length))
+                    Rectangle().fill(tint).frame(width: proxy.size.width * shown)
+                }
+                .frame(height: scrub == nil ? 6 : 14).clipShape(Capsule()).padding(.bottom, scrub == nil ? 14 : 10)
                 if let scrub {
                     Text(clock(scrub)).font(.title3.weight(.bold).monospacedDigit()).padding(.horizontal, 12).padding(.vertical, 6).background(.black.opacity(0.75), in: Capsule())
-                        .fixedSize().frame(width: 100).offset(x: min(proxy.size.width - 100, max(0, proxy.size.width * shown - 50)), y: -26)
+                        .fixedSize().frame(width: 100).offset(x: min(proxy.size.width - 100, max(0, proxy.size.width * shown - 50)), y: -36)
                 }
             }
             .contentShape(Rectangle())
@@ -427,7 +480,7 @@ struct PlayerScreen: View {
                 keepControls()
             })
         }
-        .frame(height: 40).disabled(player.duration <= 0)
+        .frame(height: 44).disabled(player.duration <= 0).padding(.horizontal, 18).padding(.bottom, 20)
         .accessibilityElement().accessibilityLabel("Position").accessibilityValue("\(clock(player.position)) of \(clock(player.duration))")
         .accessibilityAdjustableAction { player.seek(by: $0 == .increment ? 10 : -10) }
     }

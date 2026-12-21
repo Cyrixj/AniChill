@@ -82,6 +82,13 @@ final class JourneyTests: XCTestCase {
         app.buttons["Add to watchlist"].tap()
         app.buttons["episode-1"].tap()
         expectPlayback("07-player")
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+        start.press(forDuration: 0.8, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)))
+        shot("07b-hold-and-slide")
+        XCTAssertTrue(app.descendants(matching: .any)["hold-readout"].firstMatch.exists, "time readout while holding")
+        sleep(6)
+        if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        XCTAssertGreaterThan(seconds(app.staticTexts["player-time"].label), 25, "sliding moves forward")
         app.buttons["player-more"].tap()
         sleep(1)
         shot("08a-player-more")
