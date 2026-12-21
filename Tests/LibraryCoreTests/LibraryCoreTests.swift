@@ -127,6 +127,32 @@ final class LibraryCoreTests: XCTestCase {
         XCTAssertNil(document.title(adult))
     }
 
+    func testEpisodeNames() throws {
+        XCTAssertNil(EpisodeInfo.realName("Episode 285"))
+        XCTAssertNil(EpisodeInfo.realName(" ep. 12 "))
+        XCTAssertNil(EpisodeInfo.realName("7.5"))
+        XCTAssertNil(EpisodeInfo.realName(""))
+        XCTAssertEqual(EpisodeInfo.realName("Episode 5: The Road"), "Episode 5: The Road")
+        XCTAssertEqual(EpisodeInfo.realName("Asteroid Blues"), "Asteroid Blues")
+        XCTAssertEqual([1, 20, 21, 285].map(CatalogueClient.episodePage), [0, 0, 1, 14])
+        let json = Data(#"{"data":[{"id":"9","type":"episodes","attributes":{"canonicalTitle":"Asteroid Blues","titles":{"en_us":"Asteroid Blues","ja_jp":null},"number":1,"airdate":"1998-10-24","synopsis":" ","length":25,"thumbnail":{"original":"https://media.kitsu.io/e/1.jpg","meta":{"dimensions":{}}}}},{"id":"10","type":"episodes","attributes":{"canonicalTitle":"Episode 2","titles":{},"number":2,"thumbnail":null}}]}"#.utf8)
+        let document = try XCTUnwrap(CatalogueClient.decode(json))
+        XCTAssertEqual(document.data.compactMap(document.episode), [
+            EpisodeInfo(number: 1, name: "Asteroid Blues", image: "https://media.kitsu.io/e/1.jpg", airDate: "1998-10-24"), EpisodeInfo(number: 2)
+        ])
+    }
+
+    /// Shows how much the catalogue really knows, long and new shows included.
+    func testLiveEpisodes() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ANICHILL_LIVE"] == "1", "live tests are off")
+        let client = CatalogueClient(store: try LibraryStore(url: nil))
+        for (query, page) in [("Cowboy Bebop", 0), ("Bleach", 0), ("Bleach", 14), ("One Piece", 50), ("Attack on Titan", 0), ("Frieren", 0), ("Spy x Family", 0), ("Reincarnated as a Sword", 0)] {
+            guard let title = try await client.browse(BrowseFilter(query: query)).titles.first, let id = title.catalogueId else { continue }
+            let found = try await client.episodes(id, page: page, isFinished: true)
+            print("LIVE episodes \(title.name) (\(id), mal \(title.malId ?? 0)) page \(page): \(found.count), named \(found.filter { $0.name != nil }.count), pictures \(found.filter { $0.image != nil }.count), numbers \(found.first?.number ?? 0)-\(found.last?.number ?? 0); \(found.prefix(5).map { "\($0.number) \($0.name ?? "-") \($0.image ?? "-")" })")
+        }
+    }
+
     func testLiveCatalogue() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["ANICHILL_LIVE"] == "1", "live tests are off")
         let client = CatalogueClient(store: try LibraryStore(url: nil))

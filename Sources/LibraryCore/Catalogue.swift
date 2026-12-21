@@ -48,6 +48,31 @@ public struct TitleDetails: Codable, Hashable, Sendable {
     public var recommendations: [Title]
 }
 
+/// What the catalogue knows about one episode.
+public struct EpisodeInfo: Codable, Hashable, Sendable {
+    public var number: Int
+    /// Nil when the catalogue only has a stand-in such as "Episode 12".
+    public var name: String?
+    public var image: String?
+    public var summary: String?
+    public var airDate: String?
+
+    public init(number: Int, name: String? = nil, image: String? = nil, summary: String? = nil, airDate: String? = nil) {
+        self.number = number
+        self.name = name
+        self.image = image
+        self.summary = summary
+        self.airDate = airDate
+    }
+
+    /// A real name, or nil for "Episode 12", "Ep. 12", "12" and blanks.
+    public static func realName(_ text: String?) -> String? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        let isStandIn = text.range(of: #"^(episode|ep\.?|e|#)?\s*\d+(\.\d+)?$"#, options: [.regularExpression, .caseInsensitive]) != nil
+        return isStandIn ? nil : text
+    }
+}
+
 public enum BrowseSort: String, CaseIterable, Codable, Sendable, Identifiable {
     case popular = "-userCount", score = "-averageRating", newest = "-startDate"
     public var id: String { rawValue }
@@ -183,6 +208,17 @@ public actor CatalogueClient {
         return TitleDetails(title: title, relations: relations, recommendations: similar)
     }
 
+    /// Episodes come in pages of twenty; `page` 0 holds numbers 1 to 20.
+    public static func episodePage(for number: Int) -> Int { max(0, number - 1) / pageSize }
+
+    public func episodes(_ id: Int, page: Int, isFinished: Bool) async throws -> [EpisodeInfo] {
+        let document = try await fetch("episodes", [
+            ("filter[mediaType]", "Anime"), ("filter[mediaId]", String(id)), ("sort", "number"),
+            ("page[limit]", String(Self.pageSize)), ("page[offset]", String(page * Self.pageSize))
+        ], maxAge: isFinished ? 14 * 86_400 : 12 * 3600)
+        return document.data.compactMap(document.episode)
+    }
+
     // MARK: Transport
 
     private func list(_ path: String, _ items: [(String, String)], page: Int = 1, maxAge: TimeInterval) async throws -> TitlePage {
@@ -292,6 +328,10 @@ public actor CatalogueClient {
         var episodeCount: Int?
         var episodeLength: Int?
         var nsfw: Bool?
+        // Episodes.
+        var number: Int?
+        var airdate: String?
+        var thumbnail: Picture?
         // Categories, mappings and relationships.
         var slug: String?
         var externalSite: String?
@@ -345,6 +385,15 @@ public actor CatalogueClient {
                 status: Self.statuses[facts.status ?? ""], episodes: facts.episodeCount, minutes: facts.episodeLength,
                 nextAirsAt: facts.nextRelease.flatMap(Self.date)
             )
+        }
+
+        func episode(_ resource: Resource) -> EpisodeInfo? {
+            guard resource.type == "episodes", let facts = resource.attributes, let number = facts.number else { return nil }
+            let names = (facts.titles ?? [:]).compactMapValues { $0 }
+            let name = [names["en_us"], names["en"], facts.canonicalTitle, names["en_jp"]].lazy.compactMap(EpisodeInfo.realName).first
+            let summary = facts.synopsis?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return EpisodeInfo(number: number, name: name, image: facts.thumbnail?.large ?? facts.thumbnail?.original,
+                               summary: summary?.isEmpty == false ? summary : nil, airDate: facts.airdate)
         }
 
         private static let statuses = ["current": "RELEASING", "finished": "FINISHED", "upcoming": "NOT_YET_RELEASED", "unreleased": "NOT_YET_RELEASED", "tba": "NOT_YET_RELEASED"]
