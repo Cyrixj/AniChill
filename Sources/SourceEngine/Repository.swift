@@ -86,9 +86,11 @@ public struct ModuleListing: Codable, Identifiable, Hashable, Sendable {
 
     /// The exact text the publisher signs for one package.
     var signedMessage: String {
-        [moduleId, version, moduleFamilyId ?? "", moduleIdentity ?? "",
-         moduleIdentityNumber.map(String.init) ?? "", contentType, minAppVersion ?? "",
-         publishedAtMs.map(String.init) ?? "", packagePath ?? "", sha256 ?? ""].joined(separator: "\n")
+        let number: String = moduleIdentityNumber.map { String($0) } ?? ""
+        let published: String = publishedAtMs.map { String($0) } ?? ""
+        let identity: [String] = [moduleId, version, moduleFamilyId ?? "", moduleIdentity ?? "", number, contentType]
+        let file: [String] = [minAppVersion ?? "", published, packagePath ?? "", sha256 ?? ""]
+        return (identity + file).joined(separator: "\n")
     }
 
     init?(_ json: JSONValue, base: URL) {
@@ -183,7 +185,7 @@ public struct ModuleRepository: Codable, Identifiable, Hashable, Sendable {
     }
 
     private static func signedMessage(_ json: JSONValue) -> String {
-        var lines = [
+        var lines: [String] = [
             json.text("schemaVersion") ?? "",
             json.text("repositoryId") ?? "",
             json.text("name") ?? "",
