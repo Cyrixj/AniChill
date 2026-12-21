@@ -156,9 +156,9 @@ public actor AniListClient {
         struct Reply: Decodable { var Page: Page }
         let reply: Reply = try await fetch(query, variables, maxAge: maxAge)
         var seen = Set<String>()
-        return (reply.Page.airingSchedules ?? []).compactMap { entry in
+        return (reply.Page.airingSchedules ?? []).compactMap { entry -> AiringEpisode? in
             guard let entry, let media = entry.media, media.isAdult != true else { return nil }
-            let episode = AiringEpisode(title: media.title(), episode: entry.episode, airsAt: Date(timeIntervalSince1970: entry.airingAt))
+            let episode = AiringEpisode(title: media.asTitle(), episode: entry.episode, airsAt: Date(timeIntervalSince1970: entry.airingAt))
             return seen.insert(episode.id).inserted ? episode : nil
         }
     }
@@ -202,14 +202,18 @@ public actor AniListClient {
         struct Reply: Decodable { var Media: Full }
         let reply: Reply = try await fetch(query, ["id": id], maxAge: force ? 0 : 12 * 3600)
         let order = ["PREQUEL", "SEQUEL", "PARENT", "SIDE_STORY", "ALTERNATIVE", "SPIN_OFF", "SUMMARY", "OTHER"]
-        let relations = (reply.Media.extra.relations?.edges ?? []).compactMap { edge -> RelatedTitle? in
-            guard let edge, let node = edge.node, node.type == "ANIME", node.isAdult != true, let kind = edge.relationType, order.contains(kind) else { return nil }
-            return RelatedTitle(title: node.title(), relation: kind)
-        }.sorted { (order.firstIndex(of: $0.relation) ?? 99) < (order.firstIndex(of: $1.relation) ?? 99) }
-        let recommendations = (reply.Media.extra.recommendations?.nodes ?? []).compactMap { $0?.mediaRecommendation }
-            .filter { $0.type == "ANIME" && $0.isAdult != true }.map { $0.title() }
+        var relations: [RelatedTitle] = []
+        for edge in reply.Media.extra.relations?.edges ?? [] {
+            guard let edge, let node = edge.node, node.type == "ANIME", node.isAdult != true, let kind = edge.relationType, order.contains(kind) else { continue }
+            relations.append(RelatedTitle(title: node.asTitle(), relation: kind))
+        }
+        relations.sort { (order.firstIndex(of: $0.relation) ?? 99) < (order.firstIndex(of: $1.relation) ?? 99) }
+        var recommendations: [Title] = []
+        for node in reply.Media.extra.recommendations?.nodes ?? [] {
+            if let media = node?.mediaRecommendation, media.type == "ANIME", media.isAdult != true { recommendations.append(media.asTitle()) }
+        }
         let trailer = reply.Media.extra.trailer
-        return TitleDetails(title: reply.Media.media.title(), relations: relations, recommendations: recommendations,
+        return TitleDetails(title: reply.Media.media.asTitle(), relations: relations, recommendations: recommendations,
                             trailerYouTubeId: trailer?.site == "youtube" ? trailer?.id : nil)
     }
 
@@ -256,7 +260,13 @@ public actor AniListClient {
         struct Collection: Decodable { var lists: [List?]? }
         struct Reply: Decodable { var MediaListCollection: Collection? }
         let reply: Reply = try await send(query, ["user": viewerId], token: token)
-        return (reply.MediaListCollection?.lists ?? []).compactMap { $0 }.flatMap { $0.entries ?? [] }.compactMap { $0?.media?.title() }
+        var titles: [Title] = []
+        for list in reply.MediaListCollection?.lists ?? [] {
+            for entry in list?.entries ?? [] {
+                if let media = entry?.media, media.isAdult != true { titles.append(media.asTitle()) }
+            }
+        }
+        return titles
     }
 
     // MARK: Transport
@@ -365,7 +375,7 @@ public actor AniListClient {
         struct Info: Decodable { var hasNextPage: Bool? }
         var pageInfo: Info?
         var media: [Media?]?
-        var titles: [Title] { (media ?? []).compactMap { $0?.title() } }
+        var titles: [Title] { (media ?? []).compactMap { $0?.asTitle() } }
     }
 
     struct Media: Decodable {
@@ -396,7 +406,7 @@ public actor AniListClient {
         var type: String?
         var isAdult: Bool?
 
-        func title() -> Title {
+        func asTitle() -> Title {
             Title(key: "anilist:\(id)", anilistId: id, malId: idMal, name: title?.english ?? title?.userPreferred ?? title?.romaji ?? title?.native ?? "Untitled",
                   romaji: title?.romaji, native: title?.native, synonyms: (synonyms ?? []).compactMap { $0 }, summary: description.map(Self.plain),
                   poster: coverImage?.extraLarge ?? coverImage?.large, banner: bannerImage, accent: coverImage?.color,
@@ -449,7 +459,7 @@ public struct AniSkipClient: Sendable {
         struct Entry: Decodable { var interval: Interval; var skipType: String; var episodeLength: Double? }
         struct Reply: Decodable { var found: Bool; var results: [Entry]? }
         guard let reply = try? JSONDecoder().decode(Reply.self, from: data), reply.found else { return [] }
-        return (reply.results ?? []).compactMap { entry in
+        return (reply.results ?? []).compactMap { entry -> Mark? in
             // A different cut of the episode would skip the wrong part.
             if let length = entry.episodeLength, length > 0, abs(length - duration) > 20 { return nil }
             guard entry.interval.endTime > entry.interval.startTime + 5, entry.interval.startTime < duration else { return nil }

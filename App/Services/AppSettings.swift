@@ -1,0 +1,58 @@
+import Foundation
+import MediaCore
+import Observation
+import SourceEngine
+
+/// User preferences, saved as they change.
+@MainActor @Observable
+final class AppSettings {
+    @ObservationIgnored private let defaults: UserDefaults
+
+    var oledBlack: Bool { didSet { defaults.set(oledBlack, forKey: "oledBlack") } }
+    var preferredAudio: AudioTrack { didSet { defaults.set(preferredAudio.rawValue, forKey: "preferredAudio") } }
+    var streamQuality: QualityPreference { didSet { save(streamQuality, "streamQuality") } }
+    var downloadQuality: QualityPreference { didSet { save(downloadQuality, "downloadQuality") } }
+    var downloadsOnWiFiOnly: Bool { didSet { defaults.set(downloadsOnWiFiOnly, forKey: "downloadsOnWiFiOnly") } }
+    var autoplayNext: Bool { didSet { defaults.set(autoplayNext, forKey: "autoplayNext") } }
+    var autoSkipIntro: Bool { didSet { defaults.set(autoSkipIntro, forKey: "autoSkipIntro") } }
+    var tryOtherSources: Bool { didSet { defaults.set(tryOtherSources, forKey: "tryOtherSources") } }
+    var seekStep: Int { didSet { defaults.set(seekStep, forKey: "seekStep") } }
+    var playbackSpeed: Double { didSet { defaults.set(playbackSpeed, forKey: "playbackSpeed") } }
+    var subtitlesOn: Bool { didSet { defaults.set(subtitlesOn, forKey: "subtitlesOn") } }
+    var subtitleLanguage: String { didSet { defaults.set(subtitleLanguage, forKey: "subtitleLanguage") } }
+    var subtitleScale: Double { didSet { defaults.set(subtitleScale, forKey: "subtitleScale") } }
+    /// Language of the last audio track the viewer picked by hand.
+    var audioLanguage: String? { didSet { defaults.set(audioLanguage, forKey: "audioLanguage") } }
+    var landscapePlayer: Bool { didSet { defaults.set(landscapePlayer, forKey: "landscapePlayer") } }
+    var finishedWelcome: Bool { didSet { defaults.set(finishedWelcome, forKey: "finishedWelcome") } }
+    var syncAniList: Bool { didSet { defaults.set(syncAniList, forKey: "syncAniList") } }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
+        func stored<T: Decodable>(_ key: String, _ fallback: T) -> T {
+            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } ?? fallback
+        }
+        oledBlack = flag("oledBlack", false)
+        preferredAudio = defaults.string(forKey: "preferredAudio").flatMap(AudioTrack.init) ?? .sub
+        streamQuality = stored("streamQuality", .auto)
+        downloadQuality = stored("downloadQuality", .height(1080))
+        downloadsOnWiFiOnly = flag("downloadsOnWiFiOnly", true)
+        autoplayNext = flag("autoplayNext", true)
+        autoSkipIntro = flag("autoSkipIntro", false)
+        tryOtherSources = flag("tryOtherSources", true)
+        seekStep = defaults.object(forKey: "seekStep") as? Int ?? 10
+        playbackSpeed = defaults.object(forKey: "playbackSpeed") as? Double ?? 1
+        subtitlesOn = flag("subtitlesOn", true)
+        subtitleLanguage = defaults.string(forKey: "subtitleLanguage") ?? "en"
+        subtitleScale = defaults.object(forKey: "subtitleScale") as? Double ?? 1
+        audioLanguage = defaults.string(forKey: "audioLanguage")
+        landscapePlayer = flag("landscapePlayer", true)
+        finishedWelcome = flag("finishedWelcome", false)
+        syncAniList = flag("syncAniList", true)
+    }
+
+    private func save<T: Encodable>(_ value: T, _ key: String) {
+        defaults.set(try? JSONEncoder().encode(value), forKey: key)
+    }
+}
