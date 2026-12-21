@@ -123,3 +123,29 @@ jobs:
       - name: Result
         if: steps.integration.outcome != 'success' || steps.journeys.outcome != 'success'
         run: exit 1
+
+  # The owner asked for the IPA to be handed over directly. These two jobs, and
+  # only these, may write to the repository, and only to the ci-outputs branch.
+  publish-ipa:
+    name: Save IPA to ci-outputs
+    needs: ipa
+    if: github.event_name == 'push' && github.ref == 'refs/heads/rebuild/1.0'
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: AniChill-unsigned, path: "${{ runner.temp }}/out/ipa" }
+      - run: sh Tools/save_outputs.sh "$RUNNER_TEMP/out/ipa" ipa
+
+  publish-screenshots:
+    name: Save screenshots to ci-outputs
+    needs: [simulator, publish-ipa]
+    if: ${{ !cancelled() && needs.publish-ipa.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: screenshots, path: "${{ runner.temp }}/out/screenshots" }
+      - run: sh Tools/save_outputs.sh "$RUNNER_TEMP/out/screenshots" screenshots
