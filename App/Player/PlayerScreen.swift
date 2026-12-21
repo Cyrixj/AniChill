@@ -10,6 +10,7 @@ struct PlayerScreen: View {
     @Environment(AppSettings.self) private var settings
     @Environment(SourceManager.self) private var sources
     @Environment(AppModel.self) private var model
+    @Environment(DownloadManager.self) private var downloads
     @State private var showsControls = true
     @State private var hideTask: Task<Void, Never>?
     @State private var panel: PanelKind?
@@ -52,6 +53,11 @@ struct PlayerScreen: View {
         .animation(.easeInOut(duration: 0.25), value: player.notice)
         .statusBarHidden(!showsControls).persistentSystemOverlays(showsControls ? .automatic : .hidden)
         .task(id: player.item?.title.poster) { await PosterColors.shared.learn(player.item?.title.poster) }
+        .task(id: player.item) {
+            guard let item = player.item else { return }
+            await model.guide.load(item.title, [item.episode.number])
+            player.updateNowPlaying()
+        }
         .onAppear {
             if settings.landscapePlayer { AppDelegate.rotate(landscape: true) }
             keepControls()
@@ -177,16 +183,31 @@ struct PlayerScreen: View {
                 .buttonStyle(PressStyle()).accessibilityLabel("Close").accessibilityIdentifier("player-close")
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.item?.heading ?? "").font(.system(.headline, weight: .bold).width(.expanded)).lineLimit(1)
-                Text(player.item?.subheading ?? "").font(.footnote).foregroundStyle(.white.opacity(0.82)).lineLimit(1)
+                Text(player.item.map(model.line) ?? "").font(.footnote).foregroundStyle(.white.opacity(0.82)).lineLimit(1).accessibilityIdentifier("player-episode")
             }
             .shadow(color: .black.opacity(0.5), radius: 4)
             Spacer(minLength: 8)
             HStack(spacing: 2) {
+                downloadButton
                 if player.canPictureInPicture { control("pip.enter", "Picture in picture") { player.togglePictureInPicture() } }
                 RoutePicker(tint: tint).frame(width: 46, height: 46).accessibilityLabel("AirPlay")
                 control("lock", "Lock controls") { isLocked = true }
             }
             .padding(.horizontal, 4).glass(interactive: true)
+        }
+    }
+
+    /// Saves the episode that is playing, then shows how far it is.
+    @ViewBuilder private var downloadButton: some View {
+        if player.isOffline {
+            Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(tint).frame(width: 46, height: 46).accessibilityLabel("Playing the downloaded episode")
+        } else if let item = player.item, !player.isLive {
+            DownloadBadge(record: downloads.record(titleKey: item.title.key, episode: item.episode.number, audio: item.audio.rawValue), tint: tint, idle: .white) {
+                model.download(item.title, [item.episode], module: item.moduleId, itemRef: item.itemRef, audio: item.audio)
+                player.show(notice: "Added to downloads")
+                keepControls()
+            }
+            .accessibilityIdentifier("player-download")
         }
     }
 
@@ -463,7 +484,7 @@ private struct PlayerPanel: View {
     @ViewBuilder private var episodeList: some View {
         if isLoading { ProgressView().tint(.white).frame(maxWidth: .infinity).padding(30) }
         ForEach(episodes) { episode in
-            option(episodeName(episode), detail: episode.title == nil ? nil : "Episode \(episode.label)", isOn: episode.ref == player.item?.episode.ref) {
+            episodeOption(episode) {
                 guard var next = player.item else { return }
                 next.episode = episode
                 if !episode.offers(next.audio) { next.audio = episode.hasSub ? .sub : .dub }
@@ -471,11 +492,29 @@ private struct PlayerPanel: View {
                 close()
             }
             .id(episode.ref)
+            .task { if let title = player.item?.title { await model.guide.load(title, [episode.number]) } }
         }
         if !isLoading, episodes.isEmpty { Text("The episode list isn't available right now.").font(.subheadline).foregroundStyle(Theme.muted).padding(.vertical, 20) }
     }
 
-    private func episodeName(_ episode: SourceEpisode) -> String { episode.title ?? "Episode \(episode.label)" }
+    private func episodeOption(_ source: SourceEpisode, action: @escaping () -> Void) -> some View {
+        let title = player.item?.title
+        let episode = title.map { model.guide.described($0, source) } ?? source
+        let name = EpisodeInfo.realName(episode.title), isOn = source.ref == player.item?.episode.ref
+        return Button(action: action) {
+            HStack(spacing: 12) {
+                EpisodePicture(title: title, episode: episode, tint: tint, numberSize: 19).frame(width: 84, height: 48).clipShape(RoundedRectangle(cornerRadius: 11))
+                    .overlay { if isOn { RoundedRectangle(cornerRadius: 11).stroke(tint, lineWidth: 2) } }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name ?? "Episode \(episode.label)").font(.subheadline.weight(isOn ? .bold : .medium)).foregroundStyle(isOn ? tint : Theme.text).lineLimit(2).multilineTextAlignment(.leading)
+                    if name != nil { Text("Episode \(episode.label)").font(.caption).foregroundStyle(Theme.muted) }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 6).contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle()).accessibilityAddTraits(isOn ? .isSelected : [])
+    }
 
     private func loadEpisodes() async {
         guard let item = player.item else { return }

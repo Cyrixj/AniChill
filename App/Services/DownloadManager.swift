@@ -107,6 +107,11 @@ final class DownloadManager {
         pump()
     }
 
+    func rename(_ id: String, _ name: String) {
+        guard queue[id] != nil else { return }
+        update(id) { $0.episodeName = name }
+    }
+
     func pauseAll() { records.filter { $0.state.isPending }.forEach { pause($0.id) } }
     func resumeAll() { records.filter { $0.state == .paused || $0.state == .failed }.forEach { resume($0.id) } }
 

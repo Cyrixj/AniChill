@@ -65,10 +65,10 @@ public struct EpisodeInfo: Codable, Hashable, Sendable {
         self.airDate = airDate
     }
 
-    /// A real name, or nil for "Episode 12", "Ep. 12", "12" and blanks.
+    /// A real name, or nil for "Episode 12", "Ep. 12", "12", "Full movie" and blanks.
     public static func realName(_ text: String?) -> String? {
         guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        let isStandIn = text.range(of: #"^(episode|ep\.?|e|#)?\s*\d+(\.\d+)?$"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let isStandIn = text.range(of: ##"^((episode|ep\.?|e|#)?\s*\d+(\.\d+)?|(full |complete )?(movie|film))$"##, options: [.regularExpression, .caseInsensitive]) != nil
         return isStandIn ? nil : text
     }
 }

@@ -28,6 +28,7 @@ final class AppModel {
     let settings: AppSettings
     let store: LibraryStore
     let metadata: CatalogueClient
+    let guide: EpisodeGuide
     let sources: SourceManager
     let player: PlayerController
     let downloads: DownloadManager
@@ -55,6 +56,7 @@ final class AppModel {
             store = try! LibraryStore(url: nil)
         }
         metadata = CatalogueClient(store: store)
+        guide = EpisodeGuide(client: metadata)
         sources = SourceManager(store: store, folder: support.appendingPathComponent("Modules"))
         player = PlayerController(settings: settings)
         downloads = DownloadManager(store: store, settings: settings, folder: support.appendingPathComponent("Downloads"),
@@ -122,6 +124,7 @@ final class AppModel {
                 self.libraryChanged()
             }
         }
+        player.describe = { [unowned self] item in self.line(item) }
         player.skipMarks = { [unowned self] item, duration in
             guard let mal = item.title.malId else { return [] }
             return await self.skipTimes.marks(malId: mal, episode: item.episode.number, duration: duration)
@@ -178,6 +181,13 @@ final class AppModel {
             if Task.isCancelled { return nil }
         }
         return nil
+    }
+
+    /// "Episode 285 · The Hundred-Year Grudge", as far as the name is known.
+    func line(_ item: PlaybackItem) -> String {
+        var item = item
+        item.episode = guide.described(item.title, item.episode)
+        return item.subheading
     }
 
     /// The same episode number of a title in a given source.
@@ -242,10 +252,19 @@ final class AppModel {
 
     func download(_ title: Title, _ episodes: [SourceEpisode], module: String, itemRef: String, audio: AudioTrack) {
         Task { try? await store.save(title) }
-        downloads.add(episodes.map { episode in
-            DownloadRecord(titleKey: title.key, titleName: title.name, poster: title.poster, episodeNumber: episode.number, episodeName: episode.title,
+        let records = episodes.map { episode -> DownloadRecord in
+            let episode = guide.described(title, episode)
+            return DownloadRecord(titleKey: title.key, titleName: title.name, poster: title.poster, episodeNumber: episode.number, episodeName: episode.title,
                            moduleId: module, sourceName: sources[module]?.name ?? "Source", itemRef: itemRef, episodeRef: episode.ref,
                            audio: (episode.offers(audio) ? audio : (episode.hasSub ? .sub : .dub)).rawValue, quality: settings.downloadQuality)
-        })
+        }
+        downloads.add(records)
+        // Saving starts at once; names that aren't known yet follow.
+        Task {
+            await guide.load(title, episodes.map(\.number))
+            for record in records where EpisodeInfo.realName(record.episodeName) == nil {
+                if let name = guide.info(title, record.episodeNumber)?.name { downloads.rename(record.id, name) }
+            }
+        }
     }
 }

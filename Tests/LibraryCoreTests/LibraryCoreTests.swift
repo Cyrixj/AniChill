@@ -132,6 +132,8 @@ final class LibraryCoreTests: XCTestCase {
         XCTAssertNil(EpisodeInfo.realName(" ep. 12 "))
         XCTAssertNil(EpisodeInfo.realName("7.5"))
         XCTAssertNil(EpisodeInfo.realName(""))
+        XCTAssertNil(EpisodeInfo.realName("#4"))
+        XCTAssertNil(EpisodeInfo.realName("Full film"))
         XCTAssertEqual(EpisodeInfo.realName("Episode 5: The Road"), "Episode 5: The Road")
         XCTAssertEqual(EpisodeInfo.realName("Asteroid Blues"), "Asteroid Blues")
         XCTAssertEqual([1, 20, 21, 285].map(CatalogueClient.episodePage), [0, 0, 1, 14])

@@ -233,7 +233,7 @@ struct DownloadsView: View {
                     HStack(spacing: 14) {
                         Image(systemName: "play.fill").font(.subheadline).frame(width: 44, height: 44).background(Theme.lifted, in: Circle())
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(record.episodeName ?? "Episode \(record.episodeNumber.formatted())").font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(EpisodeInfo.realName(record.episodeName) ?? "Episode \(record.episodeNumber.formatted())").font(.subheadline.weight(.semibold)).lineLimit(1)
                             Text("Episode \(record.episodeNumber.formatted()) · \(record.audio == "dub" ? "Dub" : "Sub") · \(record.receivedBytes.formatted(.byteCount(style: .file)))").font(.caption).foregroundStyle(Theme.muted)
                         }
                         Spacer(minLength: 0)

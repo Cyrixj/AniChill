@@ -499,8 +499,8 @@ private struct EpisodeSection: View {
                 .contentMargins(.horizontal, Theme.gutter, for: .scrollContent).scrollIndicators(.hidden)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 14)], spacing: 4) {
-                ForEach(visible) { episode in
-                    EpisodeRow(title: title, episode: episode, audio: picker.audio, progress: progress[episode.number], tint: tint, isNext: episode.ref == next?.ref, selecting: selecting,
+                ForEach(visible.map { model.guide.described(title, $0) }) { episode in
+                    EpisodeRow(title: title, episode: episode, info: model.guide.info(title, episode.number), audio: picker.audio, progress: progress[episode.number], tint: tint, isNext: episode.ref == next?.ref, selecting: selecting,
                                isSelected: selected.contains(episode.ref)) {
                         if selecting { if selected.remove(episode.ref) == nil { selected.insert(episode.ref) } } else { picker.play(episode, title: title, model: model) }
                     } download: {
@@ -509,6 +509,7 @@ private struct EpisodeSection: View {
                 }
             }
             .padding(.horizontal, 12)
+            .task(id: visible.map(\.number)) { await model.guide.load(title, visible.map(\.number)) }
         }
     }
 }
@@ -516,6 +517,7 @@ private struct EpisodeSection: View {
 private struct EpisodeRow: View {
     let title: Title
     let episode: SourceEpisode
+    let info: EpisodeInfo?
     let audio: AudioTrack
     let progress: WatchProgress?
     let tint: Color
@@ -528,20 +530,15 @@ private struct EpisodeRow: View {
     @Environment(DownloadManager.self) private var downloads
 
     private var name: String {
-        if let name = episode.title, !name.isEmpty, name.lowercased() != "episode \(episode.label)" { return name }
-        return title.format == "MOVIE" ? title.name : "Episode \(episode.label)"
+        if title.format == "MOVIE" { return EpisodeInfo.realName(episode.title) ?? title.name }
+        return EpisodeInfo.realName(episode.title) ?? "Episode \(episode.label)"
     }
 
     var body: some View {
         HStack(spacing: 12) {
             Button(action: open) {
                 HStack(spacing: 14) {
-                    ZStack {
-                        if let image = episode.image { Artwork(address: image) } else {
-                            LinearGradient(colors: [tint.opacity(0.28), Theme.raised], startPoint: .topLeading, endPoint: .bottomTrailing)
-                            Text(episode.label).font(.system(size: 27, weight: .black).width(.compressed)).foregroundStyle(Theme.text.opacity(0.85))
-                        }
-                    }
+                    EpisodePicture(title: title, episode: episode, tint: tint)
                     .frame(width: 112, height: 66)
                     .overlay {
                         if progress?.watched == true {
@@ -574,7 +571,28 @@ private struct EpisodeRow: View {
                 Task { await model.setWatched(progress?.watched != true, title: title, episodes: [episode.number]) }
             }
             Button("Download", systemImage: "arrow.down.circle", action: download)
+        } preview: { preview }
+    }
+
+    /// Holding a row shows what the episode is about.
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            EpisodePicture(title: title, episode: episode, tint: tint, numberSize: 60).frame(width: 330, height: 186)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(name).font(.headline).foregroundStyle(Theme.text)
+                Text(["Episode \(episode.label)", aired].compactMap { $0 }.joined(separator: ", ")).font(.footnote).foregroundStyle(Theme.muted)
+                if let summary = info?.summary ?? episode.summary { Text(summary).font(.footnote).foregroundStyle(Theme.text.opacity(0.85)).lineLimit(8) }
+            }
+            .padding(.horizontal, 16).padding(.bottom, 16)
         }
+        .frame(width: 330, alignment: .leading).background(Theme.raised)
+    }
+
+    private var aired: String? {
+        guard let text = info?.airDate, let date = try? Date(text, strategy: .iso8601.year().month().day()) else { return nil }
+        var style = Date.FormatStyle(date: .long, time: .omitted)
+        style.timeZone = .gmt
+        return (date > .now ? "airs " : "aired ") + date.formatted(style)
     }
 
     private var status: String {
@@ -589,9 +607,29 @@ private struct EpisodeRow: View {
     }
 }
 
+/// The episode's own picture, or the show's cover with the number on it.
+struct EpisodePicture: View {
+    let title: Title?
+    let episode: SourceEpisode
+    let tint: Color
+    var numberSize: CGFloat = 27
+
+    var body: some View {
+        if let image = episode.image { Artwork(address: image) } else {
+            ZStack {
+                if let cover = title?.banner ?? title?.poster { Artwork(address: cover) } else { Theme.raised }
+                LinearGradient(colors: [tint.opacity(0.35), .black.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Color.black.opacity(0.25)
+                Text(episode.label).font(.system(size: numberSize, weight: .black).width(.compressed)).foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 5)
+            }
+        }
+    }
+}
+
 struct DownloadBadge: View {
     let record: DownloadRecord?
     var tint = Theme.accent
+    var idle = Theme.muted
     let start: () -> Void
     @Environment(DownloadManager.self) private var downloads
 
@@ -611,7 +649,7 @@ struct DownloadBadge: View {
                 } label: { icon(record).frame(width: 44, height: 44) }
                 .accessibilityLabel(label(record))
             } else {
-                Button(action: start) { Image(systemName: "arrow.down.to.line").font(.body.weight(.semibold)).foregroundStyle(Theme.muted).frame(width: 44, height: 44) }
+                Button(action: start) { Image(systemName: "arrow.down.to.line").font(.body.weight(.semibold)).foregroundStyle(idle).frame(width: 44, height: 44) }
                     .accessibilityLabel("Download")
             }
         }

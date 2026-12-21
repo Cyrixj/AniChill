@@ -122,6 +122,56 @@ final class JourneyTests: XCTestCase {
         expectPlayback("10-resumed")
     }
 
+    /// A source that only numbers its episodes gets names and pictures from the
+    /// catalogue. An open film stands in for the episode.
+    func testEpisodeNamesAndPlayerDownload() {
+        app.launchArguments = ["-uitest", "-opencinema", "-downloadsOnWiFiOnly", "NO"]
+        app.launch()
+        XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 40))
+        tab("Search")
+        app.searchFields.firstMatch.tap()
+        app.searchFields.firstMatch.typeText("cowboy bebop\n")
+        let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Cowboy Bebop'")).firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 40))
+        show.tap()
+        let byHand = app.buttons["Find it by hand on Open Cinema"].firstMatch
+        XCTAssertTrue(byHand.waitForExistence(timeout: 40))
+        byHand.tap()
+        XCTAssertTrue(app.navigationBars["Find on Open Cinema"].waitForExistence(timeout: 10))
+        let field = app.navigationBars["Find on Open Cinema"].searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        if field.buttons["Clear text"].exists { field.buttons["Clear text"].tap() }
+        field.typeText("big buck\n")
+        let film = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Big Buck Bunny'")).firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 30))
+        film.tap()
+        let named = app.buttons.matching(NSPredicate(format: "identifier == 'episode-1' AND label CONTAINS 'Asteroid Blues'")).firstMatch
+        XCTAssertTrue(named.waitForExistence(timeout: 40), "episode name from the catalogue")
+        sleep(3)
+        shot("40-named-episode")
+        named.press(forDuration: 1.2)
+        sleep(1)
+        shot("41-episode-preview")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+        sleep(1)
+        named.tap()
+        expectPlayback("42-named-player")
+        let save = app.buttons["player-download"].firstMatch
+        if !save.waitForExistence(timeout: 2) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "download button in the player")
+        XCTAssertTrue(app.staticTexts["player-episode"].label.contains("Asteroid Blues"), app.staticTexts["player-episode"].label)
+        XCTAssertEqual(save.label, "Download")
+        save.tap()
+        let started = app.buttons.matching(NSPredicate(format: "identifier == 'player-download' AND label CONTAINS 'ownload' AND label != 'Download'")).firstMatch
+        XCTAssertTrue(started.waitForExistence(timeout: 20), "download starts from the player")
+        sleep(3)
+        shot("43-player-downloading")
+        app.buttons["player-episodes"].tap()
+        sleep(2)
+        shot("44-player-episode-pictures")
+    }
+
     func testAnimePageAndSettings() {
         app.launchArguments = ["-uitest", "-opencinema"]
         app.launch()

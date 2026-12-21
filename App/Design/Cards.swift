@@ -123,12 +123,13 @@ struct WideCard: View {
     let entry: ContinueEntry
     let play: () -> Void
 
+    @Environment(AppModel.self) private var model
     private var detail: String { entry.detail }
 
     var body: some View {
         Button(action: play) {
             VStack(alignment: .leading, spacing: 9) {
-                Artwork(address: entry.title.banner ?? entry.title.poster).frame(width: 252, height: 142)
+                Artwork(address: model.guide.info(entry.title, entry.nextEpisode)?.image ?? entry.title.banner ?? entry.title.poster).frame(width: 252, height: 142)
                     .overlay { LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom) }
                     .overlay {
                         Image(systemName: "play.fill").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
@@ -147,6 +148,7 @@ struct WideCard: View {
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Continue \(entry.title.name), \(detail)")
+        .task(id: entry.nextEpisode) { await model.guide.load(entry.title, [entry.nextEpisode]) }
     }
 }
 
@@ -164,11 +166,12 @@ struct ContinueBar: View {
     let entry: ContinueEntry
     var isOpening = false
     let play: () -> Void
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Button(action: play) {
             HStack(spacing: 14) {
-                Artwork(address: entry.title.banner ?? entry.title.poster).frame(width: 92, height: 58).clipShape(RoundedRectangle(cornerRadius: 16))
+                Artwork(address: model.guide.info(entry.title, entry.nextEpisode)?.image ?? entry.title.banner ?? entry.title.poster).frame(width: 92, height: 58).clipShape(RoundedRectangle(cornerRadius: 16))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(entry.title.name).font(.subheadline.weight(.bold)).foregroundStyle(Theme.text).lineLimit(1)
                     Text(entry.detail).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1)
@@ -182,5 +185,6 @@ struct ContinueBar: View {
         }
         .buttonStyle(PressStyle()).accessibilityLabel("Continue \(entry.title.name), \(entry.detail)")
         .task { await PosterColors.shared.learn(entry.title.poster) }
+        .task(id: entry.nextEpisode) { await model.guide.load(entry.title, [entry.nextEpisode]) }
     }
 }

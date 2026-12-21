@@ -62,6 +62,8 @@ final class PlayerController: NSObject {
     @ObservationIgnored private var optionsTask: Task<Void, Never>?
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    /// The line under the show's name, with the episode's name when it is known.
+    @ObservationIgnored var describe: (PlaybackItem) -> String = { $0.subheading }
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
 
     @ObservationIgnored private var ladder = RecoveryLadder()
@@ -770,7 +772,7 @@ final class PlayerController: NSObject {
         phase = .failed(reason)
     }
 
-    private func show(notice text: String) {
+    func show(notice text: String) {
         notice = text
         noticeTask?.cancel()
         noticeTask = Task {
@@ -838,10 +840,10 @@ final class PlayerController: NSObject {
 
     @ObservationIgnored private var artwork: (address: String, image: MPMediaItemArtwork)?
 
-    private func updateNowPlaying() {
+    func updateNowPlaying() {
         guard let item else { return }
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: item.subheading,
+            MPMediaItemPropertyTitle: describe(item),
             MPMediaItemPropertyArtist: item.heading,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? settings.playbackSpeed : 0,
