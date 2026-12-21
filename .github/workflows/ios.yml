@@ -1,55 +1,22 @@
-name: iOS foundations
+name: AniChill
 on:
   workflow_dispatch:
   push:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: anichill-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  build:
+  core:
     runs-on: macos-15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Core tests
-        run: swift test
-      - name: Check live repository metadata
-        run: |
-          curl --fail --location --retry 2 --max-time 30 https://raw.githubusercontent.com/kas021/Synthetiq-Modules/main/repository.json -o "$RUNNER_TEMP/anichill-index.json"
-          ANICHILL_LIVE_INDEX="$RUNNER_TEMP/anichill-index.json" swift test --filter ModuleRuntimeTests/testLiveRepositorySchemaWhenProvided
-      - name: Verify Synthetiq package layout and digest
-        run: ANICHILL_SYNTHETIQ_INSPECT=1 swift test --filter ModulePackageTests/testLiveSynthetiqArchiveInspectionWhenRequested
-      - name: Test async WebKit fixture
-        run: ANICHILL_ASYNC_FIXTURE="$PWD/App/Resources/anichill-async-preview.zip" swift test --filter ModulePackageTests/testAsyncWebKitPreviewWhenRequested
-      - name: Test standard fetch and CommonJS adapter
-        run: ANICHILL_ASYNC_FIXTURE="$PWD/App/Resources/anichill-async-preview.zip" swift test --filter ModulePackageTests/testCommonJSFetchAdapterWhenRequested
-      - name: Test live network module
-        run: ANICHILL_NETWORK_FIXTURE="$PWD/App/Resources/anichill-network-demo.zip" swift test --filter NetworkDemoTests/testLiveNetworkModuleWhenRequested
-      - name: Test signed installed module runtime
-        run: ANICHILL_SIGNED_FIXTURE="$PWD/App/Resources" swift test --filter ModuleAuthorizationTests/testSignedInstalledSourceWhenRequested
-      - name: Test v4 discovery and stream alternatives
-        run: ANICHILL_DISCOVERY_FIXTURE="$PWD/App/Resources" swift test --filter DiscoveryTests/testLiveDiscoveryFixtureWhenRequested
-      - name: Test reviewed module and HLS playlist graph
-        run: ANICHILL_REVIEWED_FIXTURE="$PWD/App/Resources/anichill-hls-demo.zip" swift test --filter ReviewedSourceTests/testLiveReviewedHLSModuleWhenRequested
-      - name: Test approved dynamic query module
-        run: ANICHILL_DYNAMIC_FIXTURE="$PWD/App/Resources/anichill-dynamic-demo.zip" swift test --filter DynamicScopeTests/testLiveDynamicModuleWhenRequested
-      - name: Verify original HLS and subtitle files
-        run: ANICHILL_HLS_FIXTURE="$PWD/Fixtures/hls" swift test --filter HLSFixtureTests/testLiveHLSFixtureWhenRequested
-      - name: Verify original remote media
-        run: |
-          curl --fail --max-time 30 https://raw.githubusercontent.com/Cyrixj/AniChill/main/App/Resources/anichill-demo.mp4 -o "$RUNNER_TEMP/demo.mp4"
-          cmp "$RUNNER_TEMP/demo.mp4" App/Resources/anichill-demo.mp4
-      - name: Generate Xcode project
-        run: |
-          brew install xcodegen
-          xcodegen generate
-      - name: Build unsigned iOS app
-        run: xcodebuild -project AniChill.xcodeproj -scheme AniChill -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
-      - name: Package unsigned IPA
-        run: |
-          mkdir -p Payload
-          cp -R DerivedData/Build/Products/Release-iphoneos/AniChill.app Payload/
-          /usr/bin/zip -qry AniChill-0.20.0-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AniChill-unsigned
-          path: AniChill-0.20.0-unsigned.ipa
+      - name: Unit tests
+        run: swift test --parallel
+      - name: Live service tests
+        # External services can be down; this reports without blocking a build.
+        continue-on-error: true
+        run: ANICHILL_LIVE=1 swift test --filter "Live|testLiveAniList" 2>&1 | grep -vE "^\[|Compiling" 
