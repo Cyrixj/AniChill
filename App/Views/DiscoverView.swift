@@ -10,7 +10,7 @@ struct DiscoverView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(spacing: 12) {
-                    NavigationLink(value: Route.schedule) { tile("Schedule", "What airs today", "calendar") }.buttonStyle(PressStyle())
+                    NavigationLink(value: Route.schedule) { tile("Schedule", "What airs this week", "calendar") }.buttonStyle(PressStyle())
                     NavigationLink(value: Route.sources) {
                         tile("Sources", sources.enabled.isEmpty ? "Add one" : sources.enabled.count == 1 ? "1 active" : "\(sources.enabled.count) active", "square.stack.3d.up.fill")
                     }
@@ -57,7 +57,7 @@ struct DiscoverView: View {
 
 struct FilterBar: View {
     @Binding var filter: BrowseFilter
-    private static let formats = [("TV", "Series"), ("MOVIE", "Movies"), ("OVA", "OVA"), ("ONA", "ONA"), ("SPECIAL", "Specials")]
+    private static let formats = [("TV", "Series"), ("movie", "Movies"), ("OVA", "OVA"), ("ONA", "ONA"), ("special", "Specials")]
     private static let states = [("RELEASING", "Airing"), ("FINISHED", "Finished"), ("NOT_YET_RELEASED", "Upcoming")]
 
     var body: some View {
@@ -67,7 +67,7 @@ struct FilterBar: View {
                     Picker("Sort", selection: $filter.sort) { ForEach(BrowseSort.allCases) { Text($0.label).tag($0) } }
                 }
                 menu(filter.genres.isEmpty ? "Genre" : filter.genres.joined(separator: ", "), isOn: !filter.genres.isEmpty) {
-                    ForEach(AniListClient.genres, id: \.self) { genre in
+                    ForEach(CatalogueClient.genres, id: \.self) { genre in
                         Button { toggle(genre) } label: { if filter.genres.contains(genre) { Label(genre, systemImage: "checkmark") } else { Text(genre) } }
                     }
                 }
@@ -182,7 +182,7 @@ struct ScheduleView: View {
     @State private var problem: String?
     @Environment(AppModel.self) private var model
 
-    private var days: [Date] { (-2...6).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: Calendar.current.startOfDay(for: .now)) } }
+    private var days: [Date] { (0...6).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: Calendar.current.startOfDay(for: .now)) } }
 
     var body: some View {
         ScrollView {
@@ -208,7 +208,7 @@ struct ScheduleView: View {
                 }
                 if let problem { InlineProblem(message: problem) { Task { await load() } }.padding(.horizontal, Theme.gutter) }
                 if isLoading { ProgressView().frame(maxWidth: .infinity).padding(40) } else if episodes.isEmpty, problem == nil {
-                    Notice(symbol: "moon.zzz", title: "A quiet day", message: "No episodes are scheduled.")
+                    Notice(symbol: "moon.zzz", title: "A quiet day", message: "No broadcasts are listed for this day.")
                 }
                 LazyVStack(spacing: 4) {
                     ForEach(episodes) { episode in
@@ -219,7 +219,7 @@ struct ScheduleView: View {
                                 Artwork(address: episode.title.poster).frame(width: 46, height: 66).clipShape(RoundedRectangle(cornerRadius: 7))
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(episode.title.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.leading)
-                                    Text("Episode \(episode.episode)").font(.caption).foregroundStyle(Theme.muted)
+                                    Text(episode.title.genres.prefix(3).joined(separator: " · ")).font(.caption).foregroundStyle(Theme.muted)
                                 }
                                 Spacer()
                             }
@@ -240,9 +240,9 @@ struct ScheduleView: View {
         isLoading = true
         episodes = []
         do {
-            let found = try await model.metadata.airing(on: day)
+            let found = try await model.metadata.upcomingEpisodes()
             guard !Task.isCancelled else { return }
-            episodes = found
+            episodes = found.filter { Calendar.current.isDate($0.airsAt, inSameDayAs: day) }
             problem = nil
         } catch is CancellationError { return } catch { problem = error.localizedDescription }
         isLoading = false

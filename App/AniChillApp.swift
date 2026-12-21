@@ -10,7 +10,7 @@ struct AniChillApp: App {
         WindowGroup {
             RootView()
                 .environment(model).environment(model.settings).environment(model.sources)
-                .environment(model.player).environment(model.downloads).environment(model.account)
+                .environment(model.player).environment(model.downloads)
                 .preferredColorScheme(.dark).tint(Theme.accent)
                 .task { await model.start() }
         }

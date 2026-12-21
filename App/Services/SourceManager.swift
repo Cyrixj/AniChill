@@ -372,7 +372,7 @@ final class SourceManager {
         for name in [title.name, title.romaji].compactMap({ $0 }) + title.synonyms.prefix(1) where !queries.contains(name) { queries.append(name) }
         for query in queries.prefix(3) {
             for item in try await search(query, in: id) {
-                let score = TitleMatcher.score(title, names: [item.title] + item.alternativeTitles, year: item.year, format: item.format, anilistId: item.anilistId)
+                let score = TitleMatcher.score(title, names: [item.title] + item.alternativeTitles, year: item.year, format: item.format, malId: item.malId)
                 if score > best?.score ?? 0 { best = (score, item) }
             }
             if let best, best.score >= 0.97 { break }
@@ -389,7 +389,7 @@ final class SourceManager {
 }
 
 extension Title {
-    /// A title that exists only in a source, not on AniList.
+    /// A title that exists only in a source, not in the catalogue.
     init(_ item: SourceItem) {
         self.init(key: "source:" + item.id, name: item.title, synonyms: item.alternativeTitles, summary: item.summary, poster: item.image,
                   genres: item.genres, year: item.year, format: item.format?.uppercased() == "MOVIE" ? "MOVIE" : item.format)

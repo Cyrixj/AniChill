@@ -27,8 +27,7 @@ final class AppModel {
 
     let settings: AppSettings
     let store: LibraryStore
-    let metadata: AniListClient
-    let account: AniListAccount
+    let metadata: CatalogueClient
     let sources: SourceManager
     let player: PlayerController
     let downloads: DownloadManager
@@ -55,8 +54,7 @@ final class AppModel {
             storageProblem = error.localizedDescription
             store = try! LibraryStore(url: nil)
         }
-        metadata = AniListClient(store: store)
-        account = AniListAccount(client: metadata)
+        metadata = CatalogueClient(store: store)
         sources = SourceManager(store: store, folder: support.appendingPathComponent("Modules"))
         player = PlayerController(settings: settings)
         downloads = DownloadManager(store: store, settings: settings, folder: support.appendingPathComponent("Downloads"),
@@ -103,11 +101,6 @@ final class AppModel {
         try? await store.save(title)
         try? await store.setWatched(watched, titleKey: title.key, episodes: episodes)
         libraryChanged()
-        if watched, let last = episodes.max() { await syncWatched(title, last) }
-    }
-
-    private func syncWatched(_ title: Title, _ episode: Double) async {
-        if settings.syncAniList, account.isConnected { await account.sync(title, episode: episode) }
     }
 
     // MARK: Playing
@@ -124,11 +117,9 @@ final class AppModel {
         player.saveProgress = { [unowned self] item, position, duration, finished in
             let progress = WatchProgress(titleKey: item.title.key, episode: item.episode.number, position: position, duration: duration, watched: finished, moduleId: item.moduleId)
             Task {
-                let before = try? await self.store.progress(for: item.title.key).first { $0.episode == item.episode.number }
                 try? await self.store.save(item.title)
                 try? await self.store.record(progress)
                 self.libraryChanged()
-                if WatchProgress.isComplete(position: position, duration: duration), before?.watched != true { await self.syncWatched(item.title, item.episode.number) }
             }
         }
         player.skipMarks = { [unowned self] item, duration in

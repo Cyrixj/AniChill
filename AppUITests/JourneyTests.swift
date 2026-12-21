@@ -139,6 +139,7 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(review.waitForExistence(timeout: 5))
         review.tap()
         XCTAssertTrue(app.buttons["approve-install"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["responsibility"].firstMatch.exists, "responsibility warning")
         sleep(1)
         shot("22-quick-review")
         app.buttons["approve-install"].tap()

@@ -19,13 +19,13 @@ public struct SourceItem: Codable, Hashable, Sendable, Identifiable {
     public var genres: [String]
     public var hasSub: Bool?
     public var hasDub: Bool?
-    public var anilistId: Int?
+    public var malId: Int?
 
     public var id: String { moduleId + "|" + ref }
 
     public init(moduleId: String, ref: String, title: String, alternativeTitles: [String] = [], image: String? = nil,
                 summary: String? = nil, year: Int? = nil, format: String? = nil, genres: [String] = [],
-                hasSub: Bool? = nil, hasDub: Bool? = nil, anilistId: Int? = nil) {
+                hasSub: Bool? = nil, hasDub: Bool? = nil, malId: Int? = nil) {
         self.moduleId = moduleId
         self.ref = ref
         self.title = title
@@ -37,7 +37,7 @@ public struct SourceItem: Codable, Hashable, Sendable, Identifiable {
         self.genres = genres
         self.hasSub = hasSub
         self.hasDub = hasDub
-        self.anilistId = anilistId
+        self.malId = malId
     }
 }
 
@@ -167,7 +167,7 @@ enum ResponseReader {
             genres: json.first("genres", "tags")?.array?.compactMap { $0.text ?? $0.text("name") } ?? [],
             hasSub: json.first("subAvailable", "hasSub")?.bool,
             hasDub: json.first("dubAvailable", "hasDub")?.bool,
-            anilistId: json.first("anilistId", "aniListId", "anilist_id")?.number.map(Int.init)
+            malId: json.first("malId", "idMal", "mal_id")?.number.map(Int.init)
         )
     }
 

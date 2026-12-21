@@ -25,7 +25,6 @@ final class AppSettings {
     var audioLanguage: String? { didSet { defaults.set(audioLanguage, forKey: "audioLanguage") } }
     var landscapePlayer: Bool { didSet { defaults.set(landscapePlayer, forKey: "landscapePlayer") } }
     var finishedWelcome: Bool { didSet { defaults.set(finishedWelcome, forKey: "finishedWelcome") } }
-    var syncAniList: Bool { didSet { defaults.set(syncAniList, forKey: "syncAniList") } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -49,7 +48,6 @@ final class AppSettings {
         audioLanguage = defaults.string(forKey: "audioLanguage")
         landscapePlayer = flag("landscapePlayer", true)
         finishedWelcome = flag("finishedWelcome", false)
-        syncAniList = flag("syncAniList", true)
     }
 
     private func save<T: Encodable>(_ value: T, _ key: String) {

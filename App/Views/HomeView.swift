@@ -32,7 +32,7 @@ struct HomeView: View {
                 }
                 if let feed {
                     if !aired.isEmpty { airedShelf }
-                    PosterShelf(name: "Trending now", titles: feed.trending, ranked: true, route: .browse(name: "Trending now", BrowseFilter(sort: .trending)))
+                    PosterShelf(name: "Trending now", titles: feed.trending, ranked: true)
                     if let suggestions { PosterShelf(name: suggestions.reason, titles: suggestions.titles) }
                     PosterShelf(name: "Airing this season", titles: feed.season, route: .browse(name: "Airing now", BrowseFilter(status: "RELEASING", sort: .popular)))
                     genres
@@ -76,9 +76,9 @@ struct HomeView: View {
     }
 
     private var airedShelf: some View {
-        Shelf(name: "New episodes", route: .schedule) {
+        Shelf(name: "Next episodes", route: .schedule) {
             ForEach(aired.prefix(24)) { episode in
-                PosterCard(title: episode.title, caption: "Ep \(episode.episode) · \(episode.airsAt.formatted(.relative(presentation: .named)))", width: 132)
+                PosterCard(title: episode.title, caption: episode.airsAt.formatted(.relative(presentation: .named)), width: 132)
             }
         }
     }
@@ -88,7 +88,7 @@ struct HomeView: View {
             Text("Genres").font(.sectionTitle).padding(.horizontal, Theme.gutter).accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal) {
                 LazyHGrid(rows: [GridItem(.fixed(38), spacing: 10), GridItem(.fixed(38))], spacing: 10) {
-                    ForEach(AniListClient.genres, id: \.self) { genre in
+                    ForEach(CatalogueClient.genres, id: \.self) { genre in
                         NavigationLink(value: Route.browse(name: genre, BrowseFilter(genres: [genre]))) { Chip(text: genre) }.buttonStyle(PressStyle())
                     }
                 }
@@ -117,7 +117,7 @@ struct HomeView: View {
                 problem = nil
             }
         } catch is CancellationError { return } catch { problem = error.localizedDescription }
-        if let recent = try? await model.metadata.recentlyAired(force: force) { aired = recent.filter { $0.title.poster != nil } }
+        if let recent = try? await model.metadata.upcomingEpisodes(force: force) { aired = recent.filter { $0.title.poster != nil } }
         await suggest()
     }
 
@@ -127,12 +127,12 @@ struct HomeView: View {
         if suggestions == nil { await suggest() }
     }
 
-    /// Prefers AniList's recommendations for the last watched show, then
+    /// Prefers titles similar to the last watched show, then
     /// falls back to the viewer's most common genre.
     private func suggest() async {
         guard feed != nil else { return }
         let seen = Set(((try? await model.store.history()) ?? []).map(\.title.key))
-        if let latest = entries.first?.title, let id = latest.anilistId, let details = try? await model.metadata.details(id) {
+        if let latest = entries.first?.title, let id = latest.catalogueId, let details = try? await model.metadata.details(id) {
             let fresh = details.recommendations.filter { !seen.contains($0.key) }
             if fresh.count >= 4 {
                 suggestions = ("Because you watched \(latest.name)", fresh)

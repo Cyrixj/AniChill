@@ -41,13 +41,12 @@ struct SettingsView: View {
                     toggle("Download on Wi-Fi only", $settings.downloadsOnWiFiOnly)
                 }
                 panel("Appearance") { toggle("True black background", $settings.oledBlack) }
-                panel("AniList") { NavigationLink { AniListView() } label: { row("Sync watched episodes") { value(model.account.viewer?.name ?? "Off") } } }
                 panel("Storage") {
                     Button { clearCache() } label: { row("Clear artwork and info cache") { value(Int64(cacheBytes).formatted(.byteCount(style: .file))) } }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("AniChill \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")").font(.footnote.weight(.semibold))
-                    Text("Titles and artwork from AniList. Opening and ending times from AniSkip. AniChill hosts no video; sources are chosen by you.").font(.caption).foregroundStyle(Theme.faint)
+                    Text("Titles and artwork from Kitsu. Opening and ending times from AniSkip. AniChill hosts no video; sources are chosen by you.").font(.caption).foregroundStyle(Theme.faint)
                 }
             }
             .frame(maxWidth: 760).padding(Theme.gutter).frame(maxWidth: .infinity)
@@ -95,50 +94,6 @@ struct SettingsView: View {
             }
             .accessibilityLabel("\(name), \(label(selection.wrappedValue))")
         }
-    }
-}
-
-struct AniListView: View {
-    @Environment(AniListAccount.self) private var account
-    @Environment(AppSettings.self) private var settings
-    @Environment(AppModel.self) private var model
-    @State private var imported: String?
-
-    var body: some View {
-        @Bindable var account = account
-        @Bindable var settings = settings
-        List {
-            if let viewer = account.viewer {
-                Section {
-                    HStack(spacing: 14) {
-                        Artwork(address: viewer.avatar, symbol: "person").frame(width: 48, height: 48).clipShape(Circle())
-                        Text(viewer.name).font(.headline)
-                    }
-                    Toggle("Sync episodes as I finish them", isOn: $settings.syncAniList).tint(Theme.accent)
-                    Button("Import my AniList watchlist") { Task { await importList() } }.disabled(account.isWorking)
-                    if let imported { Text(imported).font(.subheadline).foregroundStyle(Theme.muted) }
-                } footer: { Text("AniChill only raises your progress. Scores, notes and rewatches are left alone.") }
-                .listRowBackground(Theme.raised)
-                Section { Button("Disconnect", role: .destructive) { account.disconnect() } }.listRowBackground(Theme.raised)
-            } else {
-                Section {
-                    Text("1. Open your AniList developer page and create a client.\n2. Set its redirect URL to \(AniListAccount.callback)\n3. Enter the client ID it shows.").font(.subheadline)
-                    Link("Open AniList developer page", destination: URL(string: "https://anilist.co/settings/developer")!)
-                    TextField("Client ID", text: $account.clientId).keyboardType(.numberPad)
-                    Button("Connect") { account.connect() }.fontWeight(.bold).disabled(account.clientId.isEmpty || account.isWorking)
-                } footer: { Text("You sign in on AniList's own page. AniChill never sees your password.") }
-                .listRowBackground(Theme.raised)
-            }
-            if let message = account.message { Section { InlineProblem(message: message) }.listRowBackground(Color.clear) }
-        }
-        .page().navigationTitle("AniList")
-    }
-
-    private func importList() async {
-        let titles = await account.importWatchlist()
-        for title in titles { try? await model.store.set(.watchlist, title, included: true) }
-        model.libraryChanged()
-        if !titles.isEmpty { imported = "Added \(titles.count) titles to your watchlist." }
     }
 }
 

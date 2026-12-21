@@ -61,6 +61,7 @@ struct TitleView: View {
             }
         }
         .task { await loadDetails() }
+        .task(id: title.poster) { await findAccent() }
         .task(id: model.libraryVersion) { await loadLibrary() }
         .task(id: sources.enabled.map(\.id)) {
             guard sources.loaded else { return }
@@ -160,14 +161,14 @@ struct TitleView: View {
                 .scrollIndicators(.hidden).scrollClipDisabled()
             }
             Text(factLine).font(.subheadline).foregroundStyle(Theme.muted)
-            if let next = title.nextEpisode, let at = title.nextAirsAt, at > .now {
-                Label("Episode \(next) airs \(at.formatted(.relative(presentation: .named)))", systemImage: "calendar").font(.subheadline.weight(.semibold)).foregroundStyle(tint)
+            if let at = title.nextAirsAt, at > .now {
+                Label("Next episode airs \(at.formatted(.relative(presentation: .named)))", systemImage: "calendar").font(.subheadline.weight(.semibold)).foregroundStyle(tint)
             }
         }
     }
 
     private var factLine: String {
-        [title.formatLabel, title.year.map(String.init), title.episodes.map { $0 == 1 ? "1 episode" : "\($0) episodes" }, title.minutes.map { "\($0) min" }, title.studio]
+        [title.formatLabel, title.year.map(String.init), title.episodes.map { $0 == 1 ? "1 episode" : "\($0) episodes" }, title.minutes.map { "\($0) min" }]
             .compactMap { $0 }.joined(separator: "  ·  ")
     }
 
@@ -217,12 +218,14 @@ struct TitleView: View {
 
     private func loadDetails() async {
         guard details == nil else { return }
-        if let id = title.anilistId {
+        if let id = title.catalogueId {
             do {
                 let loaded = try await model.metadata.details(id)
                 withAnimation(.easeOut(duration: 0.3)) {
                     details = loaded
+                    let accent = title.accent
                     title = loaded.title
+                    title.accent = accent
                     problem = nil
                 }
             } catch is CancellationError {} catch { problem = error.localizedDescription }
@@ -234,6 +237,12 @@ struct TitleView: View {
             if title.genres.isEmpty { title.genres = loaded.item.genres }
             title.year = title.year ?? loaded.item.year
         }
+    }
+
+    /// Borrows the page's colour from the poster.
+    private func findAccent() async {
+        guard title.accent == nil, let poster = title.poster.flatMap(URL.init(string:)), let accent = await ImageLoader.shared.accent(poster) else { return }
+        withAnimation(.easeOut(duration: 0.4)) { title.accent = accent }
     }
 
     private func loadLibrary() async {

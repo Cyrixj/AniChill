@@ -71,10 +71,10 @@ final class SourceManagerTests: XCTestCase {
     func testMatchingAndCombinedSearch() async throws {
         let manager = try await manager()
         try await manager.install([manager.inspect(archive)])
-        let title = Title(key: "anilist:999", anilistId: 999, name: "Big Buck Bunny", year: 2008)
+        let title = Title(key: "kitsu:999", catalogueId: 999, name: "Big Buck Bunny", year: 2008)
         let binding = try await manager.match(title, in: "anichill-open-cinema")
         XCTAssertEqual(binding?.ref, "big-buck-bunny")
-        let none = try await manager.match(Title(key: "anilist:1", anilistId: 1, name: "Cowboy Bebop"), in: "anichill-open-cinema")
+        let none = try await manager.match(Title(key: "kitsu:1", catalogueId: 1, name: "Cowboy Bebop"), in: "anichill-open-cinema")
         XCTAssertNil(none)
         var answers = 0
         for await result in manager.searchEverywhere("comedy") {

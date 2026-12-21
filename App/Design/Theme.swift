@@ -25,7 +25,7 @@ extension Color {
         self.init(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 
-    /// Reads "#rrggbb" from AniList and keeps it usable on a dark ground.
+    /// Reads "#rrggbb" taken from a poster and keeps it usable on a dark ground.
     init?(artwork: String?) {
         guard let artwork, artwork.hasPrefix("#"), let value = UInt32(artwork.dropFirst(), radix: 16) else { return nil }
         let color = UIColor(red: CGFloat(value >> 16 & 0xFF) / 255, green: CGFloat(value >> 8 & 0xFF) / 255, blue: CGFloat(value & 0xFF) / 255, alpha: 1)

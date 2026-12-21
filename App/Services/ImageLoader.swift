@@ -49,6 +49,25 @@ actor ImageLoader {
         return UIImage(cgImage: image)
     }
 
+    /// The picture's strongest colour as "#rrggbb", or nil for a grey one.
+    func accent(_ url: URL) async -> String? {
+        guard let image = await image(url, maxPixels: 160)?.cgImage else { return nil }
+        let side = 12
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let context = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var red = 0.0, green = 0.0, blue = 0.0, weight = 0.0
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            let r = Double(pixels[index]), g = Double(pixels[index + 1]), b = Double(pixels[index + 2])
+            // Vivid pixels count for more than grey ones.
+            let share = pow((max(r, g, b) - min(r, g, b)) / 255, 2)
+            red += r * share; green += g * share; blue += b * share; weight += share
+        }
+        guard weight > 0.8 else { return nil }
+        return String(format: "#%02x%02x%02x", Int(red / weight), Int(green / weight), Int(blue / weight))
+    }
+
     static var diskUsage: Int { disk.currentDiskUsage }
 
     func clear() {

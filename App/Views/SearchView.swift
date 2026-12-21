@@ -4,7 +4,7 @@ import SwiftUI
 
 struct SearchView: View {
     @State private var query = ""
-    @State private var filter = BrowseFilter(sort: .trending)
+    @State private var filter = BrowseFilter(sort: .popular)
     @State private var recent: [String] = []
     @State private var session = SearchSession()
     @Environment(AppModel.self) private var model
@@ -65,7 +65,7 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Browse by genre").font(.sectionTitle)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
-                ForEach(Array(AniListClient.genres.enumerated()), id: \.element) { index, genre in
+                ForEach(Array(CatalogueClient.genres.enumerated()), id: \.element) { index, genre in
                     NavigationLink(value: Route.browse(name: genre, BrowseFilter(genres: [genre]))) {
                         Text(genre).font(.system(.headline, weight: .bold).width(.expanded)).foregroundStyle(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 74, alignment: .bottomLeading).padding(14)
@@ -135,7 +135,7 @@ struct SearchGroup: Identifiable {
     }
 }
 
-/// Merges AniList with every enabled source into one list without duplicates.
+/// Merges the catalogue with every enabled source into one list without duplicates.
 @MainActor @Observable
 final class SearchSession {
     private(set) var groups: [SearchGroup] = []
@@ -164,7 +164,7 @@ final class SearchSession {
         guard !Task.isCancelled else { return }
         groups = catalogue.map { SearchGroup(title: $0) }
         suggestions = Array(catalogue.prefix(5).map(\.name))
-        // Sources don't know AniList's filters, so narrowed searches stay with AniList.
+        // Sources don't know these filters, so narrowed searches use the catalogue only.
         if !filter.isNarrowed, let query = filter.query {
             for await result in model.sources.searchEverywhere(query) {
                 guard !Task.isCancelled else { return }
@@ -182,7 +182,7 @@ final class SearchSession {
             let names = [item.title] + item.alternativeTitles
             var best: (index: Int, score: Double)?
             for (index, group) in groups.enumerated() {
-                let score = TitleMatcher.score(group.title, names: names, year: item.year, format: item.format, anilistId: item.anilistId)
+                let score = TitleMatcher.score(group.title, names: names, year: item.year, format: item.format, malId: item.malId)
                 if score > best?.score ?? 0 { best = (index, score) }
             }
             if let best, best.score >= TitleMatcher.confident {

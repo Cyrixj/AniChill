@@ -2,9 +2,9 @@ import Foundation
 
 /// A title as the app shows it, whichever service it came from.
 public struct Title: Codable, Hashable, Sendable, Identifiable {
-    /// "anilist:<id>" or "source:<module>|<ref>".
+    /// "kitsu:<id>" or "source:<module>|<ref>".
     public var key: String
-    public var anilistId: Int?
+    public var catalogueId: Int?
     public var malId: Int?
     public var name: String
     public var romaji: String?
@@ -13,29 +13,27 @@ public struct Title: Codable, Hashable, Sendable, Identifiable {
     public var summary: String?
     public var poster: String?
     public var banner: String?
+    /// "#rrggbb" taken from the poster.
     public var accent: String?
     public var genres: [String]
     /// 0–100.
     public var score: Int?
     public var year: Int?
-    public var season: String?
     public var format: String?
     public var status: String?
     public var episodes: Int?
     public var minutes: Int?
-    public var studio: String?
-    public var nextEpisode: Int?
     public var nextAirsAt: Date?
 
     public var id: String { key }
 
-    public init(key: String, anilistId: Int? = nil, malId: Int? = nil, name: String, romaji: String? = nil, native: String? = nil,
+    public init(key: String, catalogueId: Int? = nil, malId: Int? = nil, name: String, romaji: String? = nil, native: String? = nil,
                 synonyms: [String] = [], summary: String? = nil, poster: String? = nil, banner: String? = nil, accent: String? = nil,
-                genres: [String] = [], score: Int? = nil, year: Int? = nil, season: String? = nil, format: String? = nil,
-                status: String? = nil, episodes: Int? = nil, minutes: Int? = nil, studio: String? = nil,
-                nextEpisode: Int? = nil, nextAirsAt: Date? = nil) {
+                genres: [String] = [], score: Int? = nil, year: Int? = nil, format: String? = nil,
+                status: String? = nil, episodes: Int? = nil, minutes: Int? = nil,
+                nextAirsAt: Date? = nil) {
         self.key = key
-        self.anilistId = anilistId
+        self.catalogueId = catalogueId
         self.malId = malId
         self.name = name
         self.romaji = romaji
@@ -48,13 +46,10 @@ public struct Title: Codable, Hashable, Sendable, Identifiable {
         self.genres = genres
         self.score = score
         self.year = year
-        self.season = season
         self.format = format
         self.status = status
         self.episodes = episodes
         self.minutes = minutes
-        self.studio = studio
-        self.nextEpisode = nextEpisode
         self.nextAirsAt = nextAirsAt
     }
 
@@ -86,10 +81,10 @@ public struct Title: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
-    /// Episodes that have aired so far, when known.
+    /// Episodes that have aired, when known. The catalogue doesn't say for a
+    /// show that is still running.
     public var airedEpisodes: Int? {
-        if let nextEpisode { return nextEpisode - 1 }
-        return episodes
+        status == "RELEASING" ? nil : episodes
     }
 }
 

@@ -90,8 +90,8 @@ public enum TitleMatcher {
     }
 
     /// Best score across every known name on both sides, adjusted by year and format.
-    public static func score(_ title: Title, names: [String], year: Int? = nil, format: String? = nil, anilistId: Int? = nil) -> Double {
-        if let anilistId, let own = title.anilistId { return anilistId == own ? 1 : 0 }
+    public static func score(_ title: Title, names: [String], year: Int? = nil, format: String? = nil, malId: Int? = nil) -> Double {
+        if let malId, let own = title.malId { return malId == own ? 1 : 0 }
         var best = 0.0
         for name in title.allNames { for other in names { best = max(best, similarity(name, other)) } }
         if let year, let own = title.year, abs(year - own) > 1 { best -= 0.12 }

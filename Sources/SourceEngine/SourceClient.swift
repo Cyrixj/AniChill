@@ -32,7 +32,7 @@ public final class SourceClient: Sendable {
             moduleId: manifest.id, ref: ref, title: ResponseReader.title(json) ?? "", alternativeTitles: ResponseReader.aliases(json),
             image: ResponseReader.image(json), summary: json.text("description", "overview", "synopsis"), year: ResponseReader.year(json),
             format: json.text("format", "type"), genres: json.first("genres", "tags")?.array?.compactMap { $0.text ?? $0.text("name") } ?? [],
-            anilistId: json.first("anilistId", "aniListId", "anilist_id")?.number.map(Int.init)
+            malId: json.first("malId", "idMal", "mal_id")?.number.map(Int.init)
         )
         return SourceDetails(item: item, banner: json.text("bannerUrl", "banner", "bannerImage", "backdrop"), status: json.text("status"))
     }

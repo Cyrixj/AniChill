@@ -32,7 +32,6 @@ targets:
         UIFileSharingEnabled: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        CFBundleURLTypes: [{ CFBundleURLName: anilist, CFBundleURLSchemes: [anichill] }]
         # Some video servers have no TLS. Module requests are still limited to
         # https by NetworkPolicy; this only affects media files.
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }

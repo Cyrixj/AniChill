@@ -3,7 +3,7 @@ import XCTest
 
 final class LibraryCoreTests: XCTestCase {
     private func title(_ id: Int, _ name: String, episodes: Int? = 12, genres: [String] = [], year: Int? = nil, format: String? = "TV", synonyms: [String] = []) -> Title {
-        Title(key: "anilist:\(id)", anilistId: id, name: name, synonyms: synonyms, genres: genres, year: year, format: format, episodes: episodes)
+        Title(key: "kitsu:\(id)", catalogueId: id, malId: id, name: name, synonyms: synonyms, genres: genres, year: year, format: format, episodes: episodes)
     }
 
     func testProgressSurvivesReopening() async throws {
@@ -12,7 +12,7 @@ final class LibraryCoreTests: XCTestCase {
         do {
             let store = try LibraryStore(url: file)
             try await store.save(title(1, "One"))
-            try await store.record(WatchProgress(titleKey: "anilist:1", episode: 3, position: 400, duration: 1400, moduleId: "m"))
+            try await store.record(WatchProgress(titleKey: "kitsu:1", episode: 3, position: 400, duration: 1400, moduleId: "m"))
             try await store.set(.watchlist, title(2, "Two"), included: true)
         }
         let store = try LibraryStore(url: file)
@@ -27,18 +27,18 @@ final class LibraryCoreTests: XCTestCase {
         let store = try LibraryStore(url: nil)
         for (id, episodes) in [(1, 12), (2, 3)] { try await store.save(title(id, "T\(id)", episodes: episodes)) }
         let start = Date(timeIntervalSince1970: 1_000_000)
-        try await store.record(WatchProgress(titleKey: "anilist:1", episode: 4, position: 100, duration: 1400, updatedAt: start))
-        try await store.record(WatchProgress(titleKey: "anilist:1", episode: 5, position: 1390, duration: 1400, updatedAt: start + 1))
-        try await store.record(WatchProgress(titleKey: "anilist:2", episode: 3, position: 1390, duration: 1400, updatedAt: start + 2))
+        try await store.record(WatchProgress(titleKey: "kitsu:1", episode: 4, position: 100, duration: 1400, updatedAt: start))
+        try await store.record(WatchProgress(titleKey: "kitsu:1", episode: 5, position: 1390, duration: 1400, updatedAt: start + 1))
+        try await store.record(WatchProgress(titleKey: "kitsu:2", episode: 3, position: 1390, duration: 1400, updatedAt: start + 2))
         var entries = try await store.continueWatching()
-        XCTAssertEqual(entries.map(\.title.key), ["anilist:1"], "a finished series is not offered")
+        XCTAssertEqual(entries.map(\.title.key), ["kitsu:1"], "a finished series is not offered")
         XCTAssertEqual(entries.first?.nextEpisode, 6)
-        try await store.hideFromContinue("anilist:1")
+        try await store.hideFromContinue("kitsu:1")
         entries = try await store.continueWatching()
         XCTAssertTrue(entries.isEmpty)
         // Watching again brings it back, and a seen episode stays seen.
-        try await store.record(WatchProgress(titleKey: "anilist:1", episode: 5, position: 20, duration: 1400, updatedAt: start + 3))
-        let progress = try await store.progress(for: "anilist:1")
+        try await store.record(WatchProgress(titleKey: "kitsu:1", episode: 5, position: 20, duration: 1400, updatedAt: start + 3))
+        let progress = try await store.progress(for: "kitsu:1")
         XCTAssertEqual(progress.map(\.watched), [false, true])
         entries = try await store.continueWatching()
         XCTAssertEqual(entries.count, 1)
@@ -69,7 +69,7 @@ final class LibraryCoreTests: XCTestCase {
         for id in 1...300 {
             try await store.save(title(id, "Title \(id)", episodes: 24))
             for episode in 1...12 {
-                try await store.record(WatchProgress(titleKey: "anilist:\(id)", episode: Double(episode), position: 300, duration: 1400,
+                try await store.record(WatchProgress(titleKey: "kitsu:\(id)", episode: Double(episode), position: 300, duration: 1400,
                                                      updatedAt: Date(timeIntervalSince1970: Double(id * 100 + episode))))
             }
         }
@@ -77,7 +77,7 @@ final class LibraryCoreTests: XCTestCase {
         let entries = try await store.continueWatching()
         let elapsed = Date().timeIntervalSince(started)
         XCTAssertEqual(entries.count, 20)
-        XCTAssertEqual(entries.first?.title.key, "anilist:300")
+        XCTAssertEqual(entries.first?.title.key, "kitsu:300")
         XCTAssertLessThan(elapsed, 0.25, "3,600 saved episodes")
     }
 
@@ -94,33 +94,68 @@ final class LibraryCoreTests: XCTestCase {
         XCTAssertFalse(same("Demon Slayer", "Onigiri"))
         let show = title(5, "Your Name.", year: 2016, format: "MOVIE", synonyms: ["Kimi no Na wa."])
         XCTAssertGreaterThan(TitleMatcher.score(show, names: ["Kimi no Na wa"], year: 2016, format: "Movie"), 0.95)
-        XCTAssertEqual(TitleMatcher.score(show, names: ["Anything"], anilistId: 5), 1)
-        XCTAssertEqual(TitleMatcher.score(show, names: ["Your Name."], anilistId: 6), 0)
+        XCTAssertEqual(TitleMatcher.score(show, names: ["Anything"], malId: 5), 1)
+        XCTAssertEqual(TitleMatcher.score(show, names: ["Your Name."], malId: 6), 0)
     }
 
-    func testSeasonsAndSkipTimes() {
-        let calendar = Calendar(identifier: .gregorian)
-        XCTAssertEqual(AniListClient.season(at: calendar.date(from: DateComponents(year: 2026, month: 12, day: 21))!).0, "FALL")
+    func testSkipTimes() {
         let json = Data(#"{"found":true,"results":[{"interval":{"startTime":70,"endTime":160},"skipType":"op","episodeLength":1420},{"interval":{"startTime":1300,"endTime":1390},"skipType":"ed","episodeLength":1300}]}"#.utf8)
         let marks = AniSkipClient.decode(json, duration: 1421)
         XCTAssertEqual(marks.count, 1, "times for a different cut are ignored")
         XCTAssertTrue(marks[0].isOpening)
     }
 
-    func testLiveAniList() async throws {
+    func testCatalogueReading() throws {
+        let json = Data("""
+        {"data":{"id":"1","type":"anime","attributes":{"synopsis":" Text ","titles":{"en":"Cowboy Bebop","en_jp":"Cowboy Bebop","ja_jp":"カウボーイビバップ","th_th":null},
+          "canonicalTitle":"Cowboy Bebop","abbreviatedTitles":["COWBOY BEBOP"],"averageRating":"82.27","startDate":"1998-04-03","nextRelease":"2026-12-25T16:00:00.000+09:00",
+          "subtype":"TV","status":"finished","posterImage":{"large":"https://m.example.com/l.jpg","meta":{"dimensions":{}}},"coverImage":null,"episodeCount":26,"episodeLength":25,"nsfw":false},
+          "relationships":{"genres":{"links":{"self":"x"}},"categories":{"data":[{"type":"categories","id":"9"}]},"mappings":{"data":[{"type":"mappings","id":"3"}]}}},
+         "included":[{"id":"9","type":"categories","attributes":{"slug":"science-fiction","nsfw":false}},{"id":"3","type":"mappings","attributes":{"externalSite":"myanimelist/anime","externalId":"1"}}]}
+        """.utf8)
+        let document = try XCTUnwrap(CatalogueClient.decode(json))
+        let title = try XCTUnwrap(document.title(document.data[0]))
+        XCTAssertEqual(title.key, "kitsu:1")
+        XCTAssertEqual(title.malId, 1)
+        XCTAssertEqual(title.genres, ["Sci-Fi"])
+        XCTAssertEqual(title.score, 82)
+        XCTAssertEqual(title.year, 1998)
+        XCTAssertEqual(title.summary, "Text")
+        XCTAssertNotNil(title.nextAirsAt)
+        var adult = document.data[0]
+        adult.attributes?.ageRating = "R18"
+        XCTAssertNil(document.title(adult))
+    }
+
+    func testLiveCatalogue() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["ANICHILL_LIVE"] == "1", "live tests are off")
-        let client = AniListClient(store: try LibraryStore(url: nil))
+        let client = CatalogueClient(store: try LibraryStore(url: nil))
         let home = try await client.home()
-        XCTAssertGreaterThan(home.trending.count, 5)
-        XCTAssertGreaterThan(home.season.count, 5)
-        let aired = try await client.recentlyAired()
-        XCTAssertFalse(aired.isEmpty)
+        print("LIVE home: trending \(home.trending.count), season \(home.season.count), popular \(home.popular.count), top \(home.topRated.count), upcoming \(home.upcoming.count)")
+        print("LIVE trending: \(home.trending.prefix(4).map(\.name)); banners \(home.trending.filter { $0.banner != nil }.count); top: \(home.topRated.prefix(4).map(\.name))")
+        for row in [home.trending, home.season, home.popular, home.topRated, home.upcoming] { XCTAssertGreaterThan(row.count, 5) }
+        let next = try await client.upcomingEpisodes()
+        print("LIVE next episodes: \(next.count) \(next.prefix(5).map { "\($0.title.name) \($0.airsAt)" })")
+        XCTAssertFalse(next.isEmpty)
         let found = try await client.browse(BrowseFilter(query: "Cowboy Bebop"))
-        XCTAssertEqual(found.titles.first?.anilistId, 1)
+        XCTAssertEqual(found.titles.first?.catalogueId, 1)
         let details = try await client.details(1)
+        print("LIVE details: mal \(String(describing: details.title.malId)), genres \(details.title.genres), relations \(details.relations.map { $0.relation + " " + $0.title.name }), similar \(details.recommendations.prefix(4).map(\.name))")
+        XCTAssertEqual(details.title.malId, 1)
+        XCTAssertFalse(details.relations.isEmpty)
         XCTAssertFalse(details.recommendations.isEmpty)
-        let filtered = try await client.browse(BrowseFilter(genres: ["Sports"], year: 2024, format: "TV", sort: .score))
+        for format in ["TV", "movie", "OVA", "ONA", "special"] {
+            let page = try await client.browse(BrowseFilter(format: format))
+            XCTAssertFalse(page.titles.isEmpty, format)
+        }
+        let filtered = try await client.browse(BrowseFilter(genres: ["Sports"], year: 2024, format: "TV", status: "FINISHED", sort: .score))
         XCTAssertFalse(filtered.titles.isEmpty)
-        print("LIVE AniList: trending \(home.trending.prefix(3).map(\.name)), aired \(aired.count), relations \(details.relations.count)")
+        let second = try await client.browse(BrowseFilter(), page: 2)
+        XCTAssertFalse(second.titles.isEmpty)
+        XCTAssertTrue(second.hasMore)
+        for genre in CatalogueClient.genres {
+            let page = try await client.browse(BrowseFilter(genres: [genre]))
+            XCTAssertGreaterThan(page.titles.count, 5, genre)
+        }
     }
 }

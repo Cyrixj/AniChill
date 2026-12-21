@@ -225,6 +225,15 @@ struct RepositoryView: View {
         }
         .page().navigationTitle(repository?.name ?? "Repository").navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name or language")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                let open = visible.filter(isInstallable).map(\.id)
+                Button(!open.isEmpty && selected.isSuperset(of: open) ? "Clear" : "Select all") {
+                    if selected.isSuperset(of: open) { selected.subtract(open) } else { selected.formUnion(open) }
+                }
+                .disabled(open.isEmpty).accessibilityIdentifier("select-all")
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             if !selected.isEmpty {
                 Button { prepare() } label: {
@@ -262,6 +271,11 @@ struct RepositoryView: View {
         }
         .disabled(isCurrent).accessibilityIdentifier("module-\(listing.moduleId)")
         .accessibilityAddTraits(selected.contains(listing.id) ? .isSelected : [])
+    }
+
+    private func isInstallable(_ listing: ModuleListing) -> Bool {
+        guard let installed = sources[listing.moduleId] else { return true }
+        return VersionOrder.isNewer(listing.version, than: installed.manifest.version)
     }
 
     private func prepare() {
@@ -337,10 +351,16 @@ struct QuickReviewView: View {
             .page()
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
-                    Text("You choose your sources and are responsible for using them only for content you're allowed to watch.")
-                        .font(.caption).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
+                        Text("By approving, I accept full responsibility for \(request.pending.count == 1 ? "this source" : "these sources"), for what I watch or download with \(request.pending.count == 1 ? "it" : "them"), and for any consequences.")
+                            .font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.warning.opacity(0.13), in: RoundedRectangle(cornerRadius: Theme.corner))
+                    .accessibilityElement(children: .combine).accessibilityIdentifier("responsibility")
                     Button(action: approve) {
-                        HStack { if isInstalling { ProgressView().tint(.black) }; Text(isUpdate ? "Approve and update" : "Approve and install") }.frame(maxWidth: .infinity)
+                        HStack { if isInstalling { ProgressView().tint(.black) }; Text(isUpdate ? "I accept, update" : "I accept, install") }.frame(maxWidth: .infinity)
                     }
                     .buttonStyle(MainButtonStyle(tint: Theme.accent)).disabled(isInstalling).accessibilityIdentifier("approve-install")
                 }
@@ -436,6 +456,9 @@ struct SourceSettingsView: View {
                     ForEach(module.permissions.allHosts, id: \.self) { Text($0).font(.footnote.monospaced()) }
                     if sources.approval(for: id)?.limitToListedHosts == true { Text("Limited to these sites").font(.caption).foregroundStyle(Theme.muted) }
                     Text(module.isSigned ? "Signed by its repository" : "Not signed").font(.caption).foregroundStyle(Theme.muted)
+                    if let approval = sources.approval(for: id) {
+                        Text("You accepted responsibility for this source on \(approval.approvedAt.formatted(date: .long, time: .shortened)).").font(.caption).foregroundStyle(Theme.muted)
+                    }
                 }
                 .listRowBackground(Theme.raised)
                 Section { Button("Remove source", role: .destructive) { confirmsRemove = true } }.listRowBackground(Theme.raised)
