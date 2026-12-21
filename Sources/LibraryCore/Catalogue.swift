@@ -131,7 +131,8 @@ public actor CatalogueClient {
         async let third = try? list("anime", season, maxAge: age)
         async let fourth = try? list("anime", season, page: 2, maxAge: age)
         async let fifth = try? list("anime", season, page: 3, maxAge: age)
-        let titles = try await first.titles + (second?.titles ?? []) + (third?.titles ?? []) + (fourth?.titles ?? []) + (fifth?.titles ?? [])
+        var titles: [Title] = try await first.titles
+        for page in await [second, third, fourth, fifth] { titles += page?.titles ?? [] }
         var seen = Set<String>()
         return titles.compactMap { title -> AiringEpisode? in
             guard let at = title.nextAirsAt, at > now, seen.insert(title.key).inserted else { return nil }
