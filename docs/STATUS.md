@@ -14,6 +14,8 @@ Branch `rebuild/1.0`. The 0.x release on `main` is untouched. The new app has it
 | Next episode, skip buttons | – | yes, fixture times | AniSkip not exercised | not yet |
 | HLS and MP4 downloads, pause, restart, offline playback | yes | yes | MP4 from the Internet Archive | not yet |
 | Kitsu browsing and search | – | yes | yes | not yet |
+| Episode names, pictures and air dates from Kitsu | yes | yes | yes | not yet |
+| Download button in the player | – | yes, starts and shows progress | – | not yet |
 | Library and restart | yes | yes | – | not yet |
 | iPhone and iPad layout | – | screens open and respond | – | not yet |
 
@@ -31,6 +33,10 @@ Startup speed (the simulator in CI takes 2.6 to 5.5 seconds with a debug build, 
 ## Design
 
 Version 1.1.0 uses the "Cover deck" direction (B) from the design canvas: swipeable covers on Home, a page colour and tint taken from each poster, one glass bar in the player and options beside the picture. The page colour comes from `PosterColors` and `Ambient` in `App/Design/Ambient.swift`.
+
+## Episode names and pictures
+
+Version 1.2.0 fills in what a source leaves out (`EpisodeGuide`). A source's own episode name comes first. Matching is by episode number, so a source that numbers a show differently from Kitsu gets the wrong name or none. Kitsu's coverage varies: Bleach has every name and picture, One Piece has names but no pictures for later episodes, and some new shows have neither. Without a picture the row shows the show's cover with the number.
 
 ## Known limits
 

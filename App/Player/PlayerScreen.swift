@@ -232,16 +232,13 @@ struct PlayerScreen: View {
                 HStack(spacing: 7) { Circle().fill(Theme.danger).frame(width: 8, height: 8); Text("Live").font(.subheadline.weight(.bold)); Spacer() }.frame(height: 34)
             } else { timeline }
             HStack(spacing: 18) {
-                // Narrow screens scroll these instead of squeezing them.
-                ScrollView(.horizontal) {
-                    HStack(spacing: 24) {
-                        choice(qualityLabel) { open(.quality) }.accessibilityIdentifier("player-quality")
-                        choice("Audio and subtitles") { open(.tracks) }.accessibilityIdentifier("player-tracks")
-                        if !player.isLive, player.item?.title.format != "MOVIE" { choice("Episodes") { open(.episodes) }.accessibilityIdentifier("player-episodes") }
-                        if !player.isOffline, !player.isLive, sources.enabled.count > 1 { choice("Source") { open(.source) } }
-                    }
+                // Only narrow screens scroll these: a scroll view waits before
+                // passing taps on, and can swallow a quick one.
+                ViewThatFits(in: .horizontal) {
+                    choices
+                    ScrollView(.horizontal) { choices }.scrollIndicators(.hidden)
                 }
-                .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if !player.isLive {
                     Menu {
                         Picker("Speed", selection: Binding { settings.playbackSpeed } set: { player.setSpeed($0) }) {
@@ -254,6 +251,15 @@ struct PlayerScreen: View {
         }
         .padding(.leading, 20).padding(.trailing, 10).padding(.top, 10).padding(.bottom, 2)
         .glass(in: RoundedRectangle(cornerRadius: 28), tint: Color(hex: 0x1C182A).opacity(0.55))
+    }
+
+    private var choices: some View {
+        HStack(spacing: 24) {
+            choice(qualityLabel) { open(.quality) }.accessibilityIdentifier("player-quality")
+            choice("Audio and subtitles") { open(.tracks) }.accessibilityIdentifier("player-tracks")
+            if !player.isLive, player.item?.title.format != "MOVIE" { choice("Episodes") { open(.episodes) }.accessibilityIdentifier("player-episodes") }
+            if !player.isOffline, !player.isLive, sources.enabled.count > 1 { choice("Source") { open(.source) } }
+        }
     }
 
     private var qualityLabel: String {

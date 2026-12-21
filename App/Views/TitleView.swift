@@ -662,7 +662,7 @@ struct DownloadBadge: View {
         case .paused: Image(systemName: "pause.circle").font(.title3).foregroundStyle(Theme.muted)
         default:
             ZStack {
-                Circle().stroke(Theme.lifted, lineWidth: 3)
+                Circle().stroke(.white.opacity(0.24), lineWidth: 3)
                 Circle().trim(from: 0, to: max(0.04, record.progress)).stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
             }
             .frame(width: 22, height: 22)

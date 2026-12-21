@@ -151,7 +151,7 @@ final class LibraryCoreTests: XCTestCase {
         for (query, page) in [("Cowboy Bebop", 0), ("Bleach", 0), ("Bleach", 14), ("One Piece", 50), ("Attack on Titan", 0), ("Frieren", 0), ("Spy x Family", 0), ("Reincarnated as a Sword", 0)] {
             guard let title = try await client.browse(BrowseFilter(query: query)).titles.first, let id = title.catalogueId else { continue }
             let found = try await client.episodes(id, page: page, isFinished: true)
-            print("LIVE episodes \(title.name) (\(id), mal \(title.malId ?? 0)) page \(page): \(found.count), named \(found.filter { $0.name != nil }.count), pictures \(found.filter { $0.image != nil }.count), numbers \(found.first?.number ?? 0)-\(found.last?.number ?? 0); \(found.prefix(5).map { "\($0.number) \($0.name ?? "-") \($0.image ?? "-")" })")
+            print("LIVE episodes \(title.name) (\(id), mal \(title.malId ?? 0)) page \(page): \(found.count), named \(found.filter { $0.name != nil }.count), pictures \(found.filter { $0.image != nil }.count), numbers \(found.first?.number ?? 0)-\(found.last?.number ?? 0); \(found.prefix(5).map { "\($0.number) \($0.name ?? "-") \($0.airDate ?? "-") \($0.image ?? "-")" })")
         }
     }
 
