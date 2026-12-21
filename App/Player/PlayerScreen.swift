@@ -261,7 +261,9 @@ struct PlayerScreen: View {
         showsControls = true
         hideTask?.cancel()
         hideTask = Task {
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            // Interface tests are slower than fingers.
+            let seconds: UInt64 = ProcessInfo.processInfo.arguments.contains("-uitest") ? 20 : 4
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
             guard !Task.isCancelled, player.phase == .playing, panel == nil, !UIAccessibility.isVoiceOverRunning else { return }
             showsControls = false
         }
