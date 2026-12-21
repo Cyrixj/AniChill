@@ -174,7 +174,8 @@ final class DownloadManager {
             let ordered = StreamPlanner.order(episode.candidates, preference: record.quality)
             guard !ordered.isEmpty else { throw DownloadProblem.noStream }
             // Later attempts move on to the next stream.
-            let candidate = ordered[record.attempts % ordered.count]
+            var candidate = ordered[record.attempts % ordered.count]
+            if !candidate.isHLS { candidate.isHLS = await Self.isPlaylist(candidate) }
             let subtitles = await Self.save(episode.subtitles, for: id, in: folder)
             try Task.checkCancellation()
             update(id) {
@@ -355,6 +356,23 @@ final class DownloadManager {
         let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys))
         while let file = files?.nextObject() as? URL { total += Int64((try? file.resourceValues(forKeys: keys))?.totalFileAllocatedSize ?? 0) }
         return total
+    }
+
+    /// Some addresses don't say what they are; a playlist starts with #EXTM3U.
+    private static func isPlaylist(_ candidate: StreamCandidate) async -> Bool {
+        guard !["mp4", "m4v", "mov"].contains(candidate.url.pathExtension.lowercased()) else { return false }
+        var request = URLRequest(url: candidate.url, timeoutInterval: 15)
+        candidate.headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+        guard let (bytes, _) = try? await URLSession.shared.bytes(for: request) else { return false }
+        defer { bytes.task.cancel() }
+        var start: [UInt8] = []
+        do {
+            for try await byte in bytes {
+                start.append(byte)
+                if start.count == 16 { break }
+            }
+        } catch { return false }
+        return String(decoding: start, as: UTF8.self).contains("#EXTM3U")
     }
 
     private static func save(_ subtitles: [ExternalSubtitle], for id: String, in folder: URL) async -> [DownloadRecord.SavedSubtitle] {
