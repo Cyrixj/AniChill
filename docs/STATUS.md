@@ -21,6 +21,10 @@ Branch `rebuild/1.0`. The 0.x release on `main` is untouched. The new app has it
 
 "Restart" in the download tests is a new download manager on the same files. The library and playback position were checked across a real relaunch.
 
+## Physical device reports
+
+- 21 December 2026, owner's iPhone, 1.1.0 to 1.3.0: playback with resume (Bleach 285), Picture in Picture button shown, a 1.25 GB episode downloaded, episode names and pictures, the player's download button, and the new Library and Downloads screens. Reported as "working good" by the owner; not checked item by item.
+
 ## Needs a real iPhone or iPad
 
 Startup speed (the simulator in CI takes 2.6 to 5.5 seconds with a debug build, which says little about a phone), Picture in Picture, AirPlay, lock screen controls, downloads continuing while the app is closed, turning to landscape, long sessions, and behaviour on mobile data.
