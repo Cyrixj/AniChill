@@ -508,7 +508,9 @@ final class PlayerController: NSObject {
     private func tick(_ seconds: Double) {
         guard let playerItem = player.currentItem, seconds.isFinite else { return }
         let length = playerItem.duration.seconds
-        if length.isFinite, length > 0 { duration = length }
+        // AVPlayer shortens a stream whose later parts are missing, so the longest
+        // length seen is the real one.
+        if length.isFinite, length > 0 { duration = isLive ? length : max(duration, length) }
         if let range = playerItem.loadedTimeRanges.map(\.timeRangeValue).first(where: { $0.containsTime(player.currentTime()) }) { buffered = range.end.seconds }
         guard !isSeeking, playerItem.status == .readyToPlay else { return }
         if abs(seconds - position) > 0.05 {

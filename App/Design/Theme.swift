@@ -167,23 +167,60 @@ struct Tag: View {
 
 // MARK: States
 
-struct Shimmer: View {
-    @State private var moved = false
+/// Loading placeholder. Core Animation runs the sweep, so a screen full of
+/// these costs the main thread nothing.
+struct Shimmer: UIViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var still
-    var body: some View {
-        GeometryReader { proxy in
-            Theme.raised.overlay {
-                LinearGradient(colors: [.clear, .white.opacity(0.07), .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: proxy.size.width * 0.8)
-                    .offset(x: moved ? proxy.size.width : -proxy.size.width)
-            }.clipped()
+    private static let testing = ProcessInfo.processInfo.arguments.contains("-uitest")
+
+    final class Sweep: UIView {
+        private let light = CAGradientLayer()
+        var moves = true
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = UIColor(Theme.raised)
+            clipsToBounds = true
+            light.colors = [UIColor.clear.cgColor, UIColor.white.withAlphaComponent(0.07).cgColor, UIColor.clear.cgColor]
+            light.startPoint = CGPoint(x: 0, y: 0.5)
+            light.endPoint = CGPoint(x: 1, y: 0.5)
+            layer.addSublayer(light)
         }
-        .onAppear {
-            guard !still else { return }
-            withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { moved = true }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            light.frame = CGRect(x: -bounds.width, y: 0, width: bounds.width, height: bounds.height)
+            restart()
         }
-        .accessibilityHidden(true)
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            restart()
+        }
+
+        private func restart() {
+            light.removeAllAnimations()
+            guard moves, window != nil, bounds.width > 0 else { return }
+            let sweep = CABasicAnimation(keyPath: "transform.translation.x")
+            sweep.toValue = bounds.width * 2
+            sweep.duration = 1.4
+            sweep.repeatCount = .infinity
+            sweep.isRemovedOnCompletion = false
+            light.add(sweep, forKey: "sweep")
+        }
     }
+
+    func makeUIView(context: Context) -> Sweep {
+        let view = Sweep()
+        view.moves = !still && !Self.testing
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: Sweep, context: Context) {}
 }
 
 struct Notice: View {

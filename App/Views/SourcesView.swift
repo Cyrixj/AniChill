@@ -224,7 +224,7 @@ struct RepositoryView: View {
             }
         }
         .page().navigationTitle(repository?.name ?? "Repository").navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "Name or language")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name or language")
         .safeAreaInset(edge: .bottom) {
             if !selected.isEmpty {
                 Button { prepare() } label: {

@@ -268,6 +268,9 @@ final class DownloadManager {
 
     private func fail(_ id: String, _ error: Error) {
         tasks[id] = nil
+        #if DEBUG
+        print("DL: \(id) \(error as NSError)")
+        #endif
         let problem = error as? DownloadProblem
         let message = problem?.errorDescription ?? PlaybackProblem.message(for: error)
         let delay = queue.fail(id, message: message, retryable: problem?.isFinal != true)

@@ -74,7 +74,7 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO | grep -E "error:|BUILD|\*\*"
+          xcodebuild build-for-testing -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData CODE_SIGN_IDENTITY=- | grep -E "error:|BUILD|\*\*"
       - name: Start the fixture server
         run: |
           nohup python3 Tools/fixture_server.py 8123 > server.log 2>&1 &
@@ -86,21 +86,21 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData \
-            -only-testing:AniChillTests -resultBundlePath integration.xcresult | grep -E "error:|passed|failed|Executed|\*\*"
+            -only-testing:AniChillTests -resultBundlePath integration.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE"
       - name: Whole-app journeys
         id: journeys
         continue-on-error: true
         run: |
           set -o pipefail
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData \
-            -only-testing:AniChillUITests -resultBundlePath journeys.xcresult | grep -E "error:|passed|failed|Executed|\*\*"
+            -only-testing:AniChillUITests -resultBundlePath journeys.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE"
       - name: iPad layout
         if: always()
         continue-on-error: true
         run: |
           xcrun simctl shutdown all; xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PAD" -derivedDataPath DerivedData \
-            -only-testing:AniChillUITests/JourneyTests/testAnimePageAndSettings -resultBundlePath pad.xcresult | grep -E "error:|passed|failed|Executed|\*\*"
+            -only-testing:AniChillUITests/JourneyTests/testAnimePageAndSettings -resultBundlePath pad.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE"
       - name: Collect screenshots
         if: always()
         run: |

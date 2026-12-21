@@ -11,6 +11,13 @@ final class JourneyTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    override func tearDown() {
+        guard let run = testRun, run.failureCount > 0 else { return }
+        shot("99-failed-" + name.filter(\.isLetter).suffix(24))
+        // The visible element list, so a failure can be read from the log.
+        print("TREE " + app.debugDescription.split(separator: "\n").filter { $0.contains("label:") || $0.contains("identifier:") }.prefix(90).joined(separator: "\nTREE "))
+    }
+
     private func shot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
