@@ -76,11 +76,22 @@ final class PlayerTests: XCTestCase {
         XCTAssertGreaterThan(player.position, 1.5, "the position is kept")
     }
 
+    func testHLSResumesWhereItWasLeft() async throws {
+        serve([candidate("master.m3u8")])
+        player.savedPosition = { _ in 22 }
+        player.open(item())
+        try await wait("resume", seconds: 12) { player.phase == .playing && player.position > 22 }
+        XCTAssertLessThan(player.position, 27)
+        XCTAssertGreaterThan(player.player.currentTime().seconds, 21)
+    }
+
     func testMP4ResumesAndShowsOutsideSubtitles() async throws {
         serve([candidate("episode.mp4")], subtitles: [ExternalSubtitle(url: Self.base.appendingPathComponent("external.vtt"), label: "English", language: "en")])
         player.savedPosition = { _ in 10 }
         player.open(item())
-        try await wait("resume") { player.phase == .playing && player.position > 9 }
+        try await wait("resume") { player.phase == .playing }
+        XCTAssertGreaterThan(player.position, 6.5, "it continues instead of starting over")
+        try await wait("progress") { player.position > 9 }
         XCTAssertLessThan(player.position, 16)
         try await wait("caption") { player.subtitleText == "Outside file, second line." }
         player.setSpeed(2)

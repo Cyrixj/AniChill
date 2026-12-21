@@ -55,7 +55,9 @@ final class MediaCoreTests: XCTestCase {
         XCTAssertEqual(ladder.failed(startedPlaying: true, hasAlternative: false, canRefresh: true), .reload)
         XCTAssertEqual(ladder.failed(startedPlaying: true, hasAlternative: false, canRefresh: true), .refresh)
         ladder.movedOn()
-        XCTAssertEqual(ladder.failed(startedPlaying: false, hasAlternative: false, canRefresh: true), .giveUp, "one refresh per run of trouble")
+        XCTAssertEqual(ladder.failed(startedPlaying: false, hasAlternative: false, canRefresh: true), .refresh)
+        ladder.movedOn()
+        XCTAssertEqual(ladder.failed(startedPlaying: false, hasAlternative: false, canRefresh: true), .giveUp, "two refreshes per run of trouble")
         ladder.recovered()
         XCTAssertEqual(ladder.failed(startedPlaying: false, hasAlternative: false, canRefresh: true), .refresh)
     }

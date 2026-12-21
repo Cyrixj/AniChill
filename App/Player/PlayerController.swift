@@ -77,6 +77,8 @@ final class PlayerController: NSObject {
     @ObservationIgnored private var wantsToPlay = false
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var startAt: Double?
+    /// Position to reach before the current item may play.
+    @ObservationIgnored private var pendingStart: Double?
     @ObservationIgnored private var lastSaved = Date.distantPast
     @ObservationIgnored private var frozenSince: Date?
     @ObservationIgnored private var healthySince: Date?
@@ -143,6 +145,7 @@ final class PlayerController: NSObject {
         loading?.cancel()
         loading = Task {
             do {
+                if refresh, ladder.refreshes > 1 { try await Task.sleep(nanoseconds: 3_000_000_000) }
                 if startAt == nil { startAt = await savedPosition?(item) }
                 let resolved = try await resolve(item, refresh)
                 guard !Task.isCancelled else { return }
@@ -178,10 +181,14 @@ final class PlayerController: NSObject {
         apply(quality, to: playerItem)
         observe(playerItem)
         player.replaceCurrentItem(with: playerItem)
+        // Playback waits for the start position; see `prepareStart`.
         if let startAt, startAt > 1, !isLive {
-            playerItem.seek(to: CMTime(seconds: startAt, preferredTimescale: 600), toleranceBefore: CMTime(seconds: 2, preferredTimescale: 600), toleranceAfter: .zero, completionHandler: nil)
+            pendingStart = startAt
+            position = startAt
+        } else {
+            pendingStart = nil
+            if wantsToPlay { startPlaying() }
         }
-        if wantsToPlay { startPlaying() }
         loadOptions(asset, playerItem, candidate)
     }
 
@@ -259,7 +266,7 @@ final class PlayerController: NSObject {
         if phase == .finished { seek(to: 0) }
         wantsToPlay = true
         frozenSince = Date()
-        startPlaying()
+        if pendingStart == nil { startPlaying() }
         syncPhase()
     }
 
@@ -288,6 +295,12 @@ final class PlayerController: NSObject {
         guard !isLive || duration > 0 else { return }
         let target = min(max(0, seconds), duration > 0 ? max(0, duration - 0.5) : seconds)
         position = target
+        if pendingStart != nil {
+            // Still opening: start from the new place instead.
+            pendingStart = target
+            startAt = target
+            return
+        }
         isSeeking = true
         frozenSince = Date()
         countdownTask?.cancel()
@@ -530,7 +543,7 @@ final class PlayerController: NSObject {
         // length seen is the real one.
         if length.isFinite, length > 0 { duration = isLive ? length : max(duration, length) }
         if let range = playerItem.loadedTimeRanges.map(\.timeRangeValue).first(where: { $0.containsTime(player.currentTime()) }) { buffered = range.end.seconds }
-        guard !isSeeking, playerItem.status == .readyToPlay else { return }
+        guard !isSeeking, pendingStart == nil, playerItem.status == .readyToPlay else { return }
         if abs(seconds - position) > 0.05 {
             position = seconds
             frozenSince = nil
@@ -611,11 +624,33 @@ final class PlayerController: NSObject {
         switch status {
         case .failed: streamFailed(error)
         case .readyToPlay:
+            if let start = pendingStart {
+                prepareStart(start, playerItem)
+                return
+            }
             if !wantsToPlay {
                 hasStarted = true
                 phase = .paused
             }
         default: break
+        }
+    }
+
+    /// Seeks once the item is ready, then plays. Seeking earlier can leave an
+    /// HLS stream waiting for good.
+    private func prepareStart(_ start: Double, _ playerItem: AVPlayerItem) {
+        let length = playerItem.duration.seconds
+        let target = length.isFinite && length > 0 ? min(start, max(0, length - 1)) : start
+        playerItem.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: CMTime(seconds: 1, preferredTimescale: 600),
+                        toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600)) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.player.currentItem === playerItem else { return }
+                self.pendingStart = nil
+                if self.wantsToPlay { self.startPlaying() } else {
+                    self.hasStarted = true
+                    self.phase = .paused
+                }
+            }
         }
     }
 

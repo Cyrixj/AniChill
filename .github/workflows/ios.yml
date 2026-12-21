@@ -114,9 +114,9 @@ jobs:
               for t in json.load(open(m)):
                   for a in t['attachments']:
                       s='shots/%s/%s'%(b,a['exportedFileName'])
-                      if os.path.exists(s): os.rename(s,'shots/%s-%s.%s'%(b,a.get('suggestedHumanReadableName','x').split('_')[0],s.rsplit('.',1)[-1]))
+                      if s.endswith('.png') and os.path.exists(s): os.rename(s,'shots/%s-%s.%s'%(b,a.get('suggestedHumanReadableName','x').split('_')[0],s.rsplit('.',1)[-1]))
           P
-          ls shots
+          rm -rf shots/journeys shots/pad; ls shots
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots, path: shots }

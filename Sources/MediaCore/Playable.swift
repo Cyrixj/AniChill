@@ -125,7 +125,9 @@ public struct RecoveryLadder: Equatable, Sendable {
 
     private var stalls = 0
     private var reloads = 0
-    private var refreshed = false
+    public private(set) var refreshes = 0
+    /// Servers often recover within seconds, so a second try is worth it.
+    public static let maxRefreshes = 2
 
     public init() {}
 
@@ -151,8 +153,8 @@ public struct RecoveryLadder: Equatable, Sendable {
 
     private mutating func exhausted(hasAlternative: Bool, canRefresh: Bool) -> Step {
         if hasAlternative { return .nextCandidate }
-        if canRefresh, !refreshed {
-            refreshed = true
+        if canRefresh, refreshes < Self.maxRefreshes {
+            refreshes += 1
             return .refresh
         }
         return .giveUp
@@ -168,7 +170,7 @@ public struct RecoveryLadder: Equatable, Sendable {
     public mutating func recovered() {
         stalls = 0
         reloads = 0
-        refreshed = false
+        refreshes = 0
     }
 }
 
