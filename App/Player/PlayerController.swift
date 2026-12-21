@@ -397,6 +397,15 @@ final class PlayerController: NSObject {
         begin(replacement, at: resumeAt > 1 ? resumeAt : nil)
     }
 
+    /// Opens an episode picked from the list, at its own saved place.
+    func playEpisode(_ next: PlaybackItem) {
+        guard next.episode.ref != item?.episode.ref else { return }
+        store(finished: false)
+        loading?.cancel()
+        triedModules = [next.moduleId]
+        begin(next, at: nil)
+    }
+
     func playNeighbour(_ offset: Int) {
         guard let item else { return }
         countdownTask?.cancel()

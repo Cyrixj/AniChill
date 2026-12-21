@@ -217,6 +217,13 @@ final class AppModel {
         return false
     }
 
+    /// Starts a show from Home: the saved place, or its first episode.
+    /// Returns false when no source has it, so the caller can open its page.
+    func watch(_ title: Title) async -> Bool {
+        let latest = (try? await store.progress(for: title.key))?.max { $0.updatedAt < $1.updatedAt }
+        return await resume(ContinueEntry(title: title, progress: latest ?? WatchProgress(titleKey: title.key, episode: 0, position: 0, duration: 0, watched: true)))
+    }
+
     func playbackItem(for record: DownloadRecord, title: Title? = nil) -> PlaybackItem {
         let audio = AudioTrack(rawValue: record.audio) ?? .sub
         return PlaybackItem(

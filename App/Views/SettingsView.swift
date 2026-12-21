@@ -64,7 +64,7 @@ struct SettingsView: View {
 
     private func tile(_ name: String, _ detail: String, _ symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: symbol).font(.title2).foregroundStyle(Theme.accent)
+            Image(systemName: symbol).font(.title2).foregroundStyle(Theme.accent).frame(height: 28)
             VStack(alignment: .leading, spacing: 2) { Text(name).font(.headline).foregroundStyle(Theme.text); Text(detail).font(.caption).foregroundStyle(Theme.muted) }
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: RoundedRectangle(cornerRadius: 18))

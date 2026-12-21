@@ -14,7 +14,7 @@ struct PlaybackItem: Hashable, Sendable {
 
     var heading: String { title.name }
     var subheading: String {
-        if title.format == "MOVIE" { return sourceName }
+        if title.format == "MOVIE" || title.format == "LIVE" { return sourceName }
         let name = episode.title.flatMap { name -> String? in
             let plain = name.lowercased()
             return plain == title.name.lowercased() || plain == "episode \(episode.label)" ? nil : name

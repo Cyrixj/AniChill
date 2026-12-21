@@ -552,7 +552,9 @@ struct SourceBrowseView: View {
             do {
                 let episodes = try await sources.episodes(item.ref, in: id)
                 guard let first = episodes.first else { throw ModuleError.script("This channel isn't available right now.") }
-                model.play(Title(item), first, module: id, itemRef: item.ref, audio: .sub)
+                var channel = Title(item)
+                channel.format = "LIVE"
+                model.play(channel, first, module: id, itemRef: item.ref, audio: .sub)
             } catch is CancellationError {} catch { problem = error.localizedDescription }
         }
     }

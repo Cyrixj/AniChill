@@ -45,7 +45,7 @@ struct DiscoverView: View {
 
     private func tile(_ name: String, _ detail: String, _ symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(Theme.accent)
+            Image(systemName: symbol).font(.title3).foregroundStyle(Theme.accent).frame(height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.headline).foregroundStyle(Theme.text)
                 Text(detail).font(.caption).foregroundStyle(Theme.muted)

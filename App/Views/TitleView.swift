@@ -25,19 +25,19 @@ struct TitleView: View {
 
     init(title: Title) { _title = State(initialValue: title) }
 
-    private var tint: Color { Color(artwork: title.accent) ?? Theme.accent }
+    private var tint: Color { PosterColors.shared.tint(title.poster) }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
+            VStack(alignment: .leading, spacing: 24) {
                 header
-                VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 20) {
                     actions
                     if let summary = title.summary { story(summary) }
-                    facts
                 }
-                .padding(.horizontal, Theme.gutter)
-                EpisodeSection(title: title, picker: picker, progress: progress, tint: tint, selecting: $selecting, selected: $selected) { matching = $0 }
+                .padding(.horizontal, Theme.gutter).frame(maxWidth: 760).frame(maxWidth: .infinity)
+                EpisodeSection(title: title, picker: picker, progress: progress, next: nextUp, tint: tint, selecting: $selecting, selected: $selected) { matching = $0 }
+                about
                 if let details {
                     if !details.relations.isEmpty { related(details.relations) }
                     PosterShelf(name: "More like this", titles: details.recommendations)
@@ -48,9 +48,18 @@ struct TitleView: View {
         }
         .ignoresSafeArea(edges: .top)
         .scrollIndicators(.hidden)
-        .page()
+        .background { Ambient(poster: title.poster) }
+        .foregroundStyle(Theme.text)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { Task { isFavorite = await model.toggle(.favorites, title) } } label: {
+                    Image(systemName: isFavorite ? "heart.fill" : "heart").contentTransition(.symbolEffect(.replace)).foregroundStyle(isFavorite ? tint : Theme.text)
+                }
+                .accessibilityLabel(isFavorite ? "Remove from favorites" : "Add to favorites")
+            }
+        }
         .overlay(alignment: .bottom) { if selecting { selectionBar } }
         .sheet(item: $matching) { module in
             MatchPicker(title: title, module: module) { item in
@@ -61,7 +70,7 @@ struct TitleView: View {
             }
         }
         .task { await loadDetails() }
-        .task(id: title.poster) { await findAccent() }
+        .task(id: title.poster) { await PosterColors.shared.learn(title.poster) }
         .task(id: model.libraryVersion) { await loadLibrary() }
         .task(id: sources.enabled.map(\.id)) {
             guard sources.loaded else { return }
@@ -71,50 +80,49 @@ struct TitleView: View {
 
     // MARK: Header
 
+    private var isWide: Bool { sizeClass == .regular }
+
+    /// The cover melts into the page instead of ending at an edge.
     private var header: some View {
-        ZStack(alignment: .bottomLeading) {
-            Artwork(address: title.banner ?? title.poster)
-                .containerRelativeFrame(.vertical) { height, _ in min(sizeClass == .regular ? 460 : 400, height * 0.5) }
-                .overlay {
-                    LinearGradient(stops: [.init(color: .black.opacity(0.4), location: 0), .init(color: .clear, location: 0.3),
-                                           .init(color: ground.opacity(0.85), location: 0.82), .init(color: ground, location: 1)], startPoint: .top, endPoint: .bottom)
-                }
-                .overlay { tint.opacity(0.08).blendMode(.plusLighter) }
-                .clipped()
-            HStack(alignment: .bottom, spacing: 18) {
-                Artwork(address: title.poster).frame(width: sizeClass == .regular ? 160 : 112, height: sizeClass == .regular ? 240 : 168)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.corner)).shadow(color: .black.opacity(0.5), radius: 18, y: 8)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(title.name).font(.display(sizeClass == .regular ? 38 : 25)).lineLimit(4).minimumScaleFactor(0.6)
-                        .accessibilityAddTraits(.isHeader)
-                    if let other = title.romaji ?? title.native, other != title.name { Text(other).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2) }
-                    HStack(spacing: 6) {
-                        if let score = title.score { Tag(text: "★ \(score)%", tint: tint) }
-                        if let status = title.statusLabel { Tag(text: status) }
-                    }
+        VStack(spacing: 8) {
+            Artwork(address: isWide ? (title.banner ?? title.poster) : (title.poster ?? title.banner))
+                .containerRelativeFrame(.vertical) { height, _ in isWide ? min(520, height * 0.5) : min(430, height * 0.46) }
+                .overlay { LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.35)) }
+                .mask { LinearGradient(stops: [.init(color: .black, location: 0.5), .init(color: .black.opacity(0.55), location: 0.74), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+            VStack(spacing: 8) {
+                Text(title.name).font(.display(isWide ? 44 : 32)).lineLimit(4).minimumScaleFactor(0.6).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                Text(factLine).font(.subheadline).foregroundStyle(Theme.muted)
+                if let at = title.nextAirsAt, at > .now {
+                    Text("Next episode airs \(at.formatted(.relative(presentation: .named)))").font(.subheadline.weight(.semibold)).foregroundStyle(tint)
                 }
             }
-            .padding(.horizontal, Theme.gutter)
+            .multilineTextAlignment(.center).shadow(color: .black.opacity(0.35), radius: 10).padding(.horizontal, Theme.gutter).padding(.top, -104)
         }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var factLine: String {
+        [title.genres.first ?? title.formatLabel, title.year.map(String.init), title.format == "MOVIE" ? "Movie" : title.episodes.map { $0 == 1 ? "1 episode" : "\($0) episodes" },
+         title.score.map { "rated \($0)%" }].compactMap { $0 }.joined(separator: ", ")
     }
 
     private var actions: some View {
         HStack(spacing: 12) {
-            Button(action: playMain) {
-                Label(mainLabel, systemImage: "play.fill").frame(maxWidth: .infinity)
+            if needsSource {
+                Button { model.open(.sources) } label: { Label("Add a source", systemImage: "plus").frame(maxWidth: .infinity) }.buttonStyle(MainButtonStyle(tint: tint))
+            } else {
+                Button(action: playMain) { Label(mainLabel, systemImage: nextUp == nil ? "magnifyingglass" : "play.fill").frame(maxWidth: .infinity) }
+                    .buttonStyle(MainButtonStyle(tint: tint)).disabled(nextUp == nil).opacity(nextUp == nil ? 0.5 : 1).accessibilityIdentifier("play-main")
             }
-            .buttonStyle(MainButtonStyle(tint: tint)).disabled(nextUp == nil).opacity(nextUp == nil ? 0.45 : 1)
-            .accessibilityIdentifier("play-main")
-            RoundIconButton(symbol: inWatchlist ? "checkmark" : "plus", label: inWatchlist ? "Remove from watchlist" : "Add to watchlist", isOn: inWatchlist) {
+            RoundIconButton(symbol: inWatchlist ? "checkmark" : "plus", label: inWatchlist ? "Remove from watchlist" : "Add to watchlist", isOn: inWatchlist, tint: tint) {
                 Task { inWatchlist = await model.toggle(.watchlist, title) }
             }
-            RoundIconButton(symbol: isFavorite ? "heart.fill" : "heart", label: isFavorite ? "Remove from favorites" : "Add to favorites", isOn: isFavorite) {
-                Task { isFavorite = await model.toggle(.favorites, title) }
-            }
         }
-        .frame(maxWidth: 520, alignment: .leading)
+        .frame(maxWidth: 520).frame(maxWidth: .infinity)
         .sensoryFeedback(.success, trigger: inWatchlist)
     }
+
+    private var needsSource: Bool { sources.loaded && title.sourceReference == nil && sources.enabled.allSatisfy(\.manifest.supportsLive) }
 
     /// The unfinished episode, or the first one not seen yet.
     private var nextUp: SourceEpisode? {
@@ -127,7 +135,10 @@ struct TitleView: View {
     }
 
     private var mainLabel: String {
-        guard let next = nextUp else { return picker.isBusy ? "Finding episodes" : "Not available yet" }
+        guard let next = nextUp else {
+            if picker.isBusy { return "Finding episodes" }
+            return title.status == "NOT_YET_RELEASED" ? "Not out yet" : "Not on this source"
+        }
         let started = (progress[next.number]?.fraction ?? 0) > 0.01
         if title.format == "MOVIE" || picker.episodes.count == 1 { return started ? "Continue" : "Watch" }
         return (started ? "Continue episode " : "Watch episode ") + next.label
@@ -139,37 +150,39 @@ struct TitleView: View {
     }
 
     private func story(_ summary: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(summary).font(.body).foregroundStyle(Theme.text.opacity(0.88)).lineSpacing(3).lineLimit(showsSummary ? nil : 4)
-            if summary.count > 180 {
-                Button(showsSummary ? "Less" : "More") { withAnimation { showsSummary.toggle() } }.font(.subheadline.weight(.bold)).foregroundStyle(tint)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(summary).font(.subheadline).foregroundStyle(Theme.text.opacity(0.85)).lineSpacing(4).lineLimit(showsSummary ? nil : 3)
+            if summary.count > 140 {
+                Button(showsSummary ? "Less" : "More") { withAnimation { showsSummary.toggle() } }.font(.subheadline.weight(.bold)).foregroundStyle(tint).frame(minHeight: 32)
             }
         }
-        .frame(maxWidth: 720, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var facts: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if !title.genres.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(title.genres, id: \.self) { genre in
-                            NavigationLink(value: Route.browse(name: genre, BrowseFilter(genres: [genre]))) { Chip(text: genre) }.buttonStyle(PressStyle())
+    @ViewBuilder private var about: some View {
+        let other = [title.romaji, title.native].compactMap { $0 }.filter { $0 != title.name }
+        let facts = [title.formatLabel, title.statusLabel, title.minutes.map { "\($0) min" }].compactMap { $0 }
+        if !title.genres.isEmpty || !other.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("About").font(.sectionTitle).accessibilityAddTraits(.isHeader)
+                if !title.genres.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(title.genres, id: \.self) { genre in
+                                NavigationLink(value: Route.browse(name: genre, BrowseFilter(genres: [genre]))) { Chip(text: genre) }.buttonStyle(PressStyle())
+                            }
                         }
                     }
+                    .scrollIndicators(.hidden).scrollClipDisabled()
                 }
-                .scrollIndicators(.hidden).scrollClipDisabled()
+                VStack(alignment: .leading, spacing: 4) {
+                    if !facts.isEmpty { Text(facts.joined(separator: ", ")) }
+                    ForEach(other, id: \.self) { Text($0) }
+                }
+                .font(.subheadline).foregroundStyle(Theme.muted)
             }
-            Text(factLine).font(.subheadline).foregroundStyle(Theme.muted)
-            if let at = title.nextAirsAt, at > .now {
-                Label("Next episode airs \(at.formatted(.relative(presentation: .named)))", systemImage: "calendar").font(.subheadline.weight(.semibold)).foregroundStyle(tint)
-            }
+            .padding(.horizontal, Theme.gutter)
         }
-    }
-
-    private var factLine: String {
-        [title.formatLabel, title.year.map(String.init), title.episodes.map { $0 == 1 ? "1 episode" : "\($0) episodes" }, title.minutes.map { "\($0) min" }]
-            .compactMap { $0 }.joined(separator: "  ·  ")
     }
 
     private func related(_ relations: [RelatedTitle]) -> some View {
@@ -223,9 +236,7 @@ struct TitleView: View {
                 let loaded = try await model.metadata.details(id)
                 withAnimation(.easeOut(duration: 0.3)) {
                     details = loaded
-                    let accent = title.accent
                     title = loaded.title
-                    title.accent = accent
                     problem = nil
                 }
             } catch is CancellationError {} catch { problem = error.localizedDescription }
@@ -237,12 +248,6 @@ struct TitleView: View {
             if title.genres.isEmpty { title.genres = loaded.item.genres }
             title.year = title.year ?? loaded.item.year
         }
-    }
-
-    /// Borrows the page's colour from the poster.
-    private func findAccent() async {
-        guard title.accent == nil, let poster = title.poster.flatMap(URL.init(string:)), let accent = await ImageLoader.shared.accent(poster) else { return }
-        withAnimation(.easeOut(duration: 0.4)) { title.accent = accent }
     }
 
     private func loadLibrary() async {
@@ -367,6 +372,7 @@ private struct EpisodeSection: View {
     let title: Title
     let picker: EpisodePicker
     let progress: [Double: WatchProgress]
+    let next: SourceEpisode?
     let tint: Color
     @Binding var selecting: Bool
     @Binding var selected: Set<String>
@@ -374,6 +380,7 @@ private struct EpisodeSection: View {
 
     @State private var newestFirst = false
     @State private var range = 0
+    @State private var hasBrowsed = false
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
     @Environment(SourceManager.self) private var sources
@@ -391,7 +398,7 @@ private struct EpisodeSection: View {
                 Text(title.format == "MOVIE" ? "Watch" : "Episodes").font(.sectionTitle).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if picker.episodes.count > 1 {
-                    Button { newestFirst.toggle(); range = 0 } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 40, height: 40) }
+                    Button { newestFirst.toggle(); hasBrowsed = true; range = 0 } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 40, height: 40) }
                         .accessibilityLabel(newestFirst ? "Show oldest first" : "Show newest first")
                     Button(selecting ? "Done" : "Select") { withAnimation { selecting.toggle() }; selected = [] }.font(.subheadline.weight(.bold))
                 }
@@ -405,46 +412,64 @@ private struct EpisodeSection: View {
                 content
             }
         }
+        .frame(maxWidth: 900).frame(maxWidth: .infinity)
+        // Long shows open at the part the viewer has reached.
+        .onChange(of: next?.ref, initial: true) { _, _ in if !hasBrowsed { showCurrentRange() } }
+    }
+
+    private func showCurrentRange() {
+        guard let next, let index = ordered.firstIndex(where: { $0.ref == next.ref }) else { return }
+        range = index / span
     }
 
     private var sourceBar: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                if title.sourceReference == nil {
-                    ForEach(sources.enabled.filter { !$0.manifest.supportsLive }) { module in
-                        Button { Task { range = 0; await picker.select(module.id, title: title, sources: sources, settings: settings) } } label: { sourceChip(module) }
-                            .buttonStyle(PressStyle())
-                            .contextMenu { Button("Find by hand", systemImage: "magnifyingglass") { findByHand(module) } }
+        HStack(spacing: 10) {
+            if title.sourceReference == nil {
+                Menu {
+                    Section("Watch from") {
+                        ForEach(sources.enabled.filter { !$0.manifest.supportsLive }) { module in
+                            Button {
+                                hasBrowsed = false
+                                Task { await picker.select(module.id, title: title, sources: sources, settings: settings) }
+                            } label: {
+                                if picker.module == module.id { Label(module.name, systemImage: "checkmark") } else { Text(module.name) }
+                                Text(standing(module))
+                            }
+                        }
                     }
-                }
-                if picker.episodes.contains(where: \.hasDub), picker.episodes.contains(where: \.hasSub) {
-                    Picker("Audio", selection: Binding { picker.audio } set: { picker.audio = $0; settings.preferredAudio = $0 }) {
-                        ForEach(AudioTrack.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented).frame(width: 130)
-                }
+                    if let current { Button("Find it by hand on \(current.name)", systemImage: "magnifyingglass") { findByHand(current) } }
+                } label: { sourceLabel(current?.name ?? "Choose a source", opens: true) }
+                .accessibilityLabel("Source: \(current?.name ?? "none"). Change source").accessibilityIdentifier("source-menu")
+            } else { sourceLabel(current?.name ?? "Source", opens: false) }
+            if picker.episodes.contains(where: \.hasDub), picker.episodes.contains(where: \.hasSub) {
+                PillPicker(name: "Audio", options: AudioTrack.allCases.map { ($0, $0.label) }, selection: picker.audio) { picker.audio = $0; settings.preferredAudio = $0 }
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .contentMargins(.horizontal, Theme.gutter, for: .scrollContent).scrollIndicators(.hidden)
+        .padding(.horizontal, Theme.gutter)
     }
 
-    private func sourceChip(_ module: InstalledModule) -> some View {
-        let isOn = picker.module == module.id
-        return HStack(spacing: 7) {
-            switch picker.availability[module.id] {
-            case .checking: ProgressView().controlSize(.mini).tint(isOn ? .black : Theme.muted)
-            case .found(_, _, let count) where count > 0: Circle().fill(isOn ? Color.black : Theme.accent).frame(width: 7, height: 7)
-            case .failed: Image(systemName: "exclamationmark").font(.caption2.weight(.black)).foregroundStyle(isOn ? .black : Theme.warning)
-            default: Circle().stroke(isOn ? Color.black : Theme.faint, lineWidth: 1.5).frame(width: 7, height: 7)
-            }
-            Text(module.name).font(.subheadline.weight(.semibold))
-            if case .found(let sub, let dub, let count) = picker.availability[module.id], count > 0 {
-                Text([sub ? "Sub" : nil, dub ? "Dub" : nil].compactMap { $0 }.joined(separator: "/")).font(.caption2.weight(.semibold)).opacity(0.65)
-            }
+    private var current: InstalledModule? { (picker.module ?? title.sourceReference?.module).flatMap { sources[$0] } }
+
+    private func sourceLabel(_ name: String, opens: Bool) -> some View {
+        HStack(spacing: 10) {
+            if picker.isBusy { ProgressView().controlSize(.small).tint(tint) } else { Image(systemName: "square.stack.3d.up").foregroundStyle(tint) }
+            Text(name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            if opens { Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Theme.muted) }
         }
-        .foregroundStyle(isOn ? .black : Theme.text).padding(.horizontal, 14).frame(minHeight: 38)
-        .background(isOn ? tint : Theme.lifted, in: Capsule())
-        .accessibilityElement(children: .combine).accessibilityAddTraits(isOn ? .isSelected : [])
+        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).padding(.horizontal, 16).frame(height: 46)
+        .background(.white.opacity(0.1), in: Capsule()).overlay { Capsule().stroke(.white.opacity(0.12), lineWidth: 1) }.contentShape(Capsule())
+    }
+
+    private func standing(_ module: InstalledModule) -> String {
+        switch picker.availability[module.id] {
+        case .checking: return "Checking"
+        case .found(let sub, let dub, let count):
+            return [count == 1 ? "1 episode" : "\(count) episodes", sub ? "Sub" : nil, dub ? "Dub" : nil].compactMap { $0 }.joined(separator: ", ")
+        case .missing: return "Not found here"
+        case .failed: return "Didn't answer"
+        case nil: return "Not checked yet"
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -456,7 +481,7 @@ private struct EpisodeSection: View {
                 InlineProblem(message: message) {
                     if let id = picker.module { Task { await picker.select(id, title: title, sources: sources, settings: settings) } }
                 }
-                if let id = picker.module, let module = sources[id], title.sourceReference == nil {
+                if let id = picker.module, let module = sources[id], !module.manifest.supportsLive, title.sourceReference == nil {
                     Button("Find it by hand on \(module.name)") { findByHand(module) }.font(.subheadline.weight(.bold))
                 }
             }
@@ -467,7 +492,7 @@ private struct EpisodeSection: View {
                     HStack(spacing: 8) {
                         ForEach(0..<((ordered.count + span - 1) / span), id: \.self) { index in
                             let slice = ordered.dropFirst(index * span).prefix(span)
-                            Button { range = index } label: { Chip(text: "\(slice.first?.label ?? "")–\(slice.last?.label ?? "")", isOn: range == index) }.buttonStyle(PressStyle())
+                            Button { hasBrowsed = true; range = index } label: { Chip(text: "\(slice.first?.label ?? "")–\(slice.last?.label ?? "")", isOn: range == index) }.buttonStyle(PressStyle())
                         }
                     }
                 }
@@ -475,7 +500,7 @@ private struct EpisodeSection: View {
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 14)], spacing: 4) {
                 ForEach(visible) { episode in
-                    EpisodeRow(title: title, episode: episode, audio: picker.audio, progress: progress[episode.number], tint: tint, selecting: selecting,
+                    EpisodeRow(title: title, episode: episode, audio: picker.audio, progress: progress[episode.number], tint: tint, isNext: episode.ref == next?.ref, selecting: selecting,
                                isSelected: selected.contains(episode.ref)) {
                         if selecting { if selected.remove(episode.ref) == nil { selected.insert(episode.ref) } } else { picker.play(episode, title: title, model: model) }
                     } download: {
@@ -483,7 +508,7 @@ private struct EpisodeSection: View {
                     }
                 }
             }
-            .padding(.horizontal, Theme.gutter)
+            .padding(.horizontal, 12)
         }
     }
 }
@@ -494,6 +519,7 @@ private struct EpisodeRow: View {
     let audio: AudioTrack
     let progress: WatchProgress?
     let tint: Color
+    let isNext: Bool
     let selecting: Bool
     let isSelected: Bool
     let open: () -> Void
@@ -516,20 +542,18 @@ private struct EpisodeRow: View {
                             Text(episode.label).font(.system(size: 27, weight: .black).width(.compressed)).foregroundStyle(Theme.text.opacity(0.85))
                         }
                     }
-                    .frame(width: 116, height: 66)
-                    .overlay(alignment: .bottom) {
-                        if let progress, !progress.watched, progress.fraction > 0.01 { ProgressLine(value: progress.fraction, tint: tint).padding(6) }
-                    }
+                    .frame(width: 112, height: 66)
                     .overlay {
                         if progress?.watched == true {
                             Color.black.opacity(0.5)
                             Image(systemName: "checkmark").font(.headline.weight(.bold)).foregroundStyle(.white)
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                    .clipShape(RoundedRectangle(cornerRadius: 15))
                     VStack(alignment: .leading, spacing: 4) {
                         Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(progress?.watched == true ? Theme.muted : Theme.text).lineLimit(2).multilineTextAlignment(.leading)
                         Text(status).font(.caption).foregroundStyle(Theme.muted)
+                        if let progress, !progress.watched, progress.fraction > 0.01 { ProgressLine(value: progress.fraction, tint: tint).padding(.top, 3) }
                     }
                     Spacer(minLength: 0)
                 }
@@ -543,7 +567,8 @@ private struct EpisodeRow: View {
                 DownloadBadge(record: downloads.record(titleKey: title.key, episode: episode.number), tint: tint, start: download)
             }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 8).padding(.leading, 8)
+        .background(.white.opacity(isNext && !selecting ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 23))
         .contextMenu {
             Button(progress?.watched == true ? "Mark as not watched" : "Mark as watched", systemImage: progress?.watched == true ? "eye.slash" : "eye") {
                 Task { await model.setWatched(progress?.watched != true, title: title, episodes: [episode.number]) }
@@ -558,9 +583,9 @@ private struct EpisodeRow: View {
         if let progress, !progress.watched, progress.duration > 0, progress.fraction > 0.01 {
             parts.append("\(max(1, Int((progress.duration - progress.position) / 60))) min left")
         } else {
-            parts.append([episode.hasSub ? "Sub" : nil, episode.hasDub ? "Dub" : nil].compactMap { $0 }.joined(separator: " & "))
+            parts.append([episode.hasSub ? "Sub" : nil, episode.hasDub ? "Dub" : nil].compactMap { $0 }.joined(separator: " and "))
         }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
@@ -586,7 +611,7 @@ struct DownloadBadge: View {
                 } label: { icon(record).frame(width: 44, height: 44) }
                 .accessibilityLabel(label(record))
             } else {
-                Button(action: start) { Image(systemName: "arrow.down.circle").font(.title3).foregroundStyle(Theme.muted).frame(width: 44, height: 44) }
+                Button(action: start) { Image(systemName: "arrow.down.to.line").font(.body.weight(.semibold)).foregroundStyle(Theme.muted).frame(width: 44, height: 44) }
                     .accessibilityLabel("Download")
             }
         }

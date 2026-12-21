@@ -26,7 +26,7 @@ struct PosterCard: View {
                         }
                     }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+                    Text(title.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.leading)
                     Text(caption ?? [title.year.map(String.init), title.formatLabel].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
                 }
@@ -122,18 +122,8 @@ struct PosterGrid<Item: Identifiable, Cell: View>: View {
 struct WideCard: View {
     let entry: ContinueEntry
     let play: () -> Void
-    @State private var isOpening = false
 
-    private var detail: String {
-        if entry.title.format == "MOVIE" { return remaining ?? "Continue" }
-        let episode = "Episode \(entry.nextEpisode == entry.nextEpisode.rounded() ? String(Int(entry.nextEpisode)) : String(entry.nextEpisode))"
-        return [episode, remaining].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    private var remaining: String? {
-        guard !entry.progress.watched, entry.progress.duration > 0 else { return entry.progress.watched ? "Up next" : nil }
-        return "\(max(1, Int((entry.progress.duration - entry.progress.position) / 60))) min left"
-    }
+    private var detail: String { entry.detail }
 
     var body: some View {
         Button(action: play) {
@@ -157,5 +147,40 @@ struct WideCard: View {
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Continue \(entry.title.name), \(detail)")
+    }
+}
+
+extension ContinueEntry {
+    /// "Episode 8, 14 min left"
+    var detail: String {
+        let left = !progress.watched && progress.duration > 0 ? "\(max(1, Int((progress.duration - progress.position) / 60))) min left" : nil
+        if title.format == "MOVIE" { return left ?? "Continue" }
+        return "Episode \(nextEpisode.formatted())" + (left.map { ", " + $0 } ?? (progress.watched ? " is next" : ""))
+    }
+}
+
+/// The slim bar on Home that picks up where the viewer stopped.
+struct ContinueBar: View {
+    let entry: ContinueEntry
+    var isOpening = false
+    let play: () -> Void
+
+    var body: some View {
+        Button(action: play) {
+            HStack(spacing: 14) {
+                Artwork(address: entry.title.banner ?? entry.title.poster).frame(width: 92, height: 58).clipShape(RoundedRectangle(cornerRadius: 16))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.title.name).font(.subheadline.weight(.bold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(entry.detail).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1)
+                    if !entry.progress.watched { ProgressLine(value: entry.progress.fraction, tint: PosterColors.shared.tint(entry.title.poster)).padding(.top, 3) }
+                }
+                Spacer(minLength: 0)
+                Group { if isOpening { ProgressView().tint(.white) } else { Image(systemName: "play.fill").font(.title3) } }.foregroundStyle(Theme.text).frame(width: 34)
+            }
+            .padding(9).padding(.trailing, 6).background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 25))
+            .overlay { RoundedRectangle(cornerRadius: 25).stroke(.white.opacity(0.1), lineWidth: 1) }.contentShape(RoundedRectangle(cornerRadius: 25))
+        }
+        .buttonStyle(PressStyle()).accessibilityLabel("Continue \(entry.title.name), \(entry.detail)")
+        .task { await PosterColors.shared.learn(entry.title.poster) }
     }
 }

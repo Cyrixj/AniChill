@@ -1,3 +1,4 @@
+import CoreImage
 import ImageIO
 import SwiftUI
 import UIKit
@@ -47,6 +48,22 @@ actor ImageLoader {
                 kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: pixels
               ] as CFDictionary) else { return nil }
         return UIImage(cgImage: image)
+    }
+
+    private static let painter = CIContext(options: [.cacheIntermediates: false])
+    private let washes = NSCache<NSString, UIImage>()
+
+    /// A small, heavily blurred copy for page backgrounds.
+    func ambient(_ url: URL) async -> UIImage? {
+        let key = url.absoluteString as NSString
+        if let hit = washes.object(forKey: key) { return hit }
+        guard let source = await image(url, maxPixels: 160)?.cgImage else { return nil }
+        let picture = CIImage(cgImage: source)
+        let blurred = picture.clampedToExtent().applyingGaussianBlur(sigma: 16).cropped(to: picture.extent)
+        guard let result = Self.painter.createCGImage(blurred, from: picture.extent) else { return nil }
+        let wash = UIImage(cgImage: result)
+        washes.setObject(wash, forKey: key)
+        return wash
     }
 
     /// The picture's strongest colour as "#rrggbb", or nil for a grey one.

@@ -4,19 +4,21 @@ import UIKit
 /// AniChill's look: a dark room, cool light, and colour borrowed from the
 /// artwork on screen.
 enum Theme {
-    static let ground = Color(hex: 0x0B0C10)
-    static let raised = Color(hex: 0x16181F)
-    static let lifted = Color(hex: 0x20232C)
+    static let ground = Color(hex: 0x0C0B12)
+    static let raised = Color(hex: 0x18161F)
+    static let lifted = Color(hex: 0x24212D)
     static let line = Color.white.opacity(0.09)
-    static let text = Color(hex: 0xF2F4F7)
-    static let muted = Color(hex: 0xA3A9B6)
-    static let faint = Color(hex: 0x6C7280)
+    static let text = Color(hex: 0xF1EEF6)
+    static let muted = Color(hex: 0xB3ACC1)
+    static let faint = Color(hex: 0x7B7489)
     /// Frost: the one colour that is always AniChill's.
     static let accent = Color(hex: 0x8CE0D3)
+    /// Text on light buttons.
+    static let ink = Color(hex: 0x181322)
     static let warning = Color(hex: 0xF0B36A)
     static let danger = Color(hex: 0xF2817C)
 
-    static let corner: CGFloat = 12
+    static let corner: CGFloat = 16
     static let gutter: CGFloat = 20
 }
 
@@ -31,7 +33,7 @@ extension Color {
         let color = UIColor(red: CGFloat(value >> 16 & 0xFF) / 255, green: CGFloat(value >> 8 & 0xFF) / 255, blue: CGFloat(value & 0xFF) / 255, alpha: 1)
         var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
         color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        self.init(uiColor: UIColor(hue: hue, saturation: min(saturation, 0.65), brightness: max(brightness, 0.75), alpha: 1))
+        self.init(uiColor: UIColor(hue: hue, saturation: min(saturation, 0.42), brightness: max(brightness, 0.93), alpha: 1))
     }
 }
 
@@ -102,8 +104,8 @@ struct MainButtonStyle: ButtonStyle {
     var tint = Color.white
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline).foregroundStyle(Color.black).lineLimit(1).minimumScaleFactor(0.8)
-            .padding(.horizontal, 22).frame(minHeight: 50)
+            .font(.headline).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, 24).frame(minHeight: 54)
             .background(tint, in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.spring(duration: 0.25), value: configuration.isPressed)
@@ -114,7 +116,7 @@ struct QuietButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
-            .padding(.horizontal, 20).frame(minHeight: 50)
+            .padding(.horizontal, 20).frame(minHeight: 54)
             .glass(interactive: true).contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.8 : 1)
     }
@@ -124,14 +126,16 @@ struct RoundIconButton: View {
     let symbol: String
     let label: String
     var isOn = false
+    var tint = Theme.accent
+    var size: CGFloat = 54
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(isOn ? Theme.accent : Theme.text)
+                .foregroundStyle(isOn ? tint : Theme.text)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 50, height: 50).glass(in: Circle(), interactive: true).contentShape(Circle())
+                .frame(width: size, height: size).glass(in: Circle(), interactive: true).contentShape(Circle())
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(label)
@@ -148,9 +152,9 @@ struct Chip: View {
             if let symbol { Image(systemName: symbol).font(.caption.weight(.bold)) }
             Text(text).font(.subheadline.weight(.semibold))
         }
-        .foregroundStyle(isOn ? Color.black : Theme.text)
-        .padding(.horizontal, 14).frame(minHeight: 36)
-        .background(isOn ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.lifted), in: Capsule())
+        .foregroundStyle(isOn ? Theme.ink : Theme.text)
+        .padding(.horizontal, 15).frame(minHeight: 38)
+        .background(isOn ? AnyShapeStyle(Theme.text) : AnyShapeStyle(Color.white.opacity(0.1)), in: Capsule())
         .contentShape(Capsule())
     }
 }
