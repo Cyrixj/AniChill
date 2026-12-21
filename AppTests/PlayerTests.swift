@@ -72,8 +72,8 @@ final class PlayerTests: XCTestCase {
         player.open(item())
         try await wait("360p") { player.position > 2 && player.currentHeight == 360 }
         player.setQuality(.height(1080))
-        player.seek(to: 26)
-        try await wait("1080p") { player.currentHeight == 1080 }
+        try await wait("1080p") { player.currentHeight == 1080 && player.phase == .playing }
+        XCTAssertGreaterThan(player.position, 1.5, "the position is kept")
     }
 
     func testMP4ResumesAndShowsOutsideSubtitles() async throws {

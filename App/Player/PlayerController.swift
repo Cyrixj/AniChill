@@ -71,6 +71,7 @@ final class PlayerController: NSObject {
     @ObservationIgnored private var skipped: Set<SkipRange> = []
     @ObservationIgnored private var externalSubtitles: [ExternalSubtitle] = []
     @ObservationIgnored private var subtitleTrack: SubtitleTrack?
+    @ObservationIgnored private var carriedSubtitle: SubtitleChoice?
     @ObservationIgnored private var audioGroup: AVMediaSelectionGroup?
     @ObservationIgnored private var textGroup: AVMediaSelectionGroup?
     @ObservationIgnored private var wantsToPlay = false
@@ -324,8 +325,14 @@ final class PlayerController: NSObject {
     func select(_ candidate: StreamCandidate) {
         guard candidate != current else { return }
         failed.remove(candidate.id)
-        startAt = position
         ladder.movedOn()
+        reopen(candidate)
+    }
+
+    /// Loads a stream at the current position and keeps the chosen subtitles.
+    private func reopen(_ candidate: StreamCandidate) {
+        startAt = position > 1 ? position : startAt
+        carriedSubtitle = selectedSubtitle
         play(candidate)
     }
 
@@ -334,7 +341,14 @@ final class PlayerController: NSObject {
         if remember { settings.streamQuality = preference }
         guard let current, let playerItem = player.currentItem else { return }
         if current.isHLS && !variantHeights.isEmpty {
-            apply(preference, to: playerItem)
+            let limit = preference.maxHeight ?? .max
+            let target = variantHeights.first { $0 <= limit } ?? variantHeights.last
+            if preference == .auto || target == currentHeight || isLive {
+                apply(preference, to: playerItem)
+            } else {
+                // Video already buffered keeps its old quality, so reopen here.
+                reopen(current)
+            }
             return
         }
         // Separate files per quality: move to the one that fits.
@@ -419,7 +433,11 @@ final class PlayerController: NSObject {
             }
             choices += externalSubtitles.map(SubtitleChoice.external)
             subtitleOptions = choices
-            if settings.subtitlesOn, choices.count > 1 {
+            let carried = carriedSubtitle
+            carriedSubtitle = nil
+            if let carried, choices.contains(carried) {
+                selectSubtitle(carried, remember: false)
+            } else if settings.subtitlesOn, choices.count > 1 {
                 let real = choices.dropFirst()
                 selectSubtitle(real.first { $0.matches(settings.subtitleLanguage) } ?? (externalSubtitles.isEmpty ? .off : real.first!), remember: false)
             } else {
@@ -542,7 +560,7 @@ final class PlayerController: NSObject {
     private func reachedEnd() {
         guard !isLive else { return }
         // Some streams end early when their server drops out.
-        if duration > 0, position < duration * 0.9, duration - position > 30 {
+        if duration > 0, position < duration * 0.95, duration - position > 10 {
             streamFailed(nil)
             return
         }

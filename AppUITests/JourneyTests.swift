@@ -15,7 +15,7 @@ final class JourneyTests: XCTestCase {
         guard let run = testRun, run.failureCount > 0 else { return }
         shot("99-failed-" + name.filter(\.isLetter).suffix(24))
         // The visible element list, so a failure can be read from the log.
-        print("TREE " + app.debugDescription.split(separator: "\n").filter { $0.contains("label:") || $0.contains("identifier:") }.prefix(90).joined(separator: "\nTREE "))
+        print("TREE " + app.debugDescription.split(separator: "\n").filter { $0.contains("label:") || $0.contains("identifier:") }.prefix(45).joined(separator: "\nTREE "))
     }
 
     private func shot(_ name: String) {
@@ -25,7 +25,11 @@ final class JourneyTests: XCTestCase {
         add(attachment)
     }
 
-    private func tab(_ name: String) { app.tabBars.buttons[name].firstMatch.tap() }
+    private func tab(_ name: String) {
+        // iPad shows the tabs in the navigation bar instead.
+        let bar = app.tabBars.buttons[name].firstMatch
+        (bar.exists ? bar : app.buttons[name].firstMatch).tap()
+    }
 
     private func seconds(_ text: String) -> Int { text.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 } }
 
@@ -138,7 +142,7 @@ final class JourneyTests: XCTestCase {
         shot("22-quick-review")
         app.buttons["approve-install"].tap()
         XCTAssertTrue(app.buttons["approve-install"].waitForNonExistence(timeout: 20))
-        if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
+        if app.navigationBars.buttons["Close"].exists { app.navigationBars.buttons["Close"].tap() }
         tab("Discover")
         let source = app.buttons.matching(NSPredicate(format: "label CONTAINS 'DW Live'")).firstMatch
         XCTAssertTrue(source.waitForExistence(timeout: 10))
