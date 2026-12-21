@@ -567,8 +567,9 @@ struct EpisodeRow: View {
                     .frame(width: 112, height: 66)
                     .overlay {
                         if progress?.watched == true {
-                            Color.black.opacity(0.5)
-                            Image(systemName: "checkmark").font(.headline.weight(.bold)).foregroundStyle(.white)
+                            Color.black.opacity(0.4)
+                            Image(systemName: "checkmark").font(.caption2.weight(.heavy)).foregroundStyle(Theme.ink).frame(width: 20, height: 20).background(Theme.text, in: Circle())
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(6)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 15))

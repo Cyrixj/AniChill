@@ -47,7 +47,8 @@ struct EpisodeMap: View {
                     ForEach(slice(block)) { episode in cell(episode, isSaved: saved.contains(episode.number)) }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { gridHeight = max($0, 230) }
-                if blocks > 1 { index }
+                .frame(maxWidth: .infinity)
+                if blocks > 1 { index.frame(width: 44) }
             }
             Button { number = ""; asksNumber = true } label: { Chip(text: "Go to episode", symbol: "magnifyingglass") }
                 .buttonStyle(PressStyle()).accessibilityIdentifier("go-to-episode")

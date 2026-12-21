@@ -44,8 +44,8 @@ struct PlayerScreen: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-                .background { Color.clear.ignoresSafeArea().onGeometryChange(for: CGSize.self) { $0.size } action: { screen = $0; findCutout() } }
+            // Measured inside ignoresSafeArea, so the size includes the edges.
+            Color.black.onGeometryChange(for: CGSize.self) { $0.size } action: { screen = $0; findCutout() }.ignoresSafeArea()
             PlayerSurface(view: player.surface).ignoresSafeArea()
             subtitles
             touchLayer
