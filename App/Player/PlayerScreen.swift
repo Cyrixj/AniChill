@@ -18,7 +18,19 @@ struct PlayerScreen: View {
     @State private var bounce: (forward: Bool, id: UUID)?
     @State private var isLocked = false
 
-    enum PanelKind: String { case quality, tracks, source, episodes }
+    /// The whole display, and whether the camera cutout is on its left.
+    @State private var screen = CGSize.zero
+    @State private var cutoutOnLeft = true
+
+    enum PanelKind: String { case quality, tracks, source, episodes, more }
+
+    /// Width of the empty bar on each side of the picture.
+    private var bar: CGFloat {
+        let size = player.videoSize, shape = size.height > 0 ? size.width / size.height : 16 / 9
+        return (screen.width - screen.height * shape) / 2
+    }
+    /// Controls live in the bars when a finger fits there; otherwise they go over the picture.
+    private var usesBars: Bool { screen.width > screen.height && !player.fillsScreen && bar >= 64 }
 
     private var tint: Color { PosterColors.shared.tint(player.item?.title.poster) }
     private func open(_ kind: PanelKind) {
@@ -33,12 +45,13 @@ struct PlayerScreen: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+                .background { Color.clear.ignoresSafeArea().onGeometryChange(for: CGSize.self) { $0.size } action: { screen = $0; findCutout() } }
             PlayerSurface(view: player.surface).ignoresSafeArea()
             subtitles
             touchLayer
             if case .failed(let reason) = player.phase { failure(reason) } else {
                 if player.phase.isBusy { busy }
-                if showsControls, !isLocked, panel == nil { controls.transition(.opacity) }
+                if showsControls, !isLocked, panel == nil { if usesBars { barControls.transition(.opacity) } else { controls.transition(.opacity) } }
                 if isLocked, showsControls { unlock }
             }
             if !isLocked, panel == nil { corner }
@@ -51,7 +64,12 @@ struct PlayerScreen: View {
         .foregroundStyle(.white)
         .animation(.easeInOut(duration: 0.22), value: showsControls)
         .animation(.easeInOut(duration: 0.25), value: player.notice)
-        .statusBarHidden(!showsControls).persistentSystemOverlays(showsControls ? .automatic : .hidden)
+        .statusBarHidden(!showsControls).persistentSystemOverlays(showsControls && !usesBars ? .automatic : .hidden)
+        .defersSystemGestures(on: usesBars ? .bottom : [])
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            // The interface turns a moment after the device does.
+            Task { try? await Task.sleep(nanoseconds: 500_000_000); findCutout() }
+        }
         .task(id: player.item?.title.poster) { await PosterColors.shared.learn(player.item?.title.poster) }
         .task(id: player.item) {
             guard let item = player.item else { return }
@@ -73,7 +91,8 @@ struct PlayerScreen: View {
     private func sidePanel(_ kind: PanelKind) -> some View {
         GeometryReader { proxy in
             let isWide = proxy.size.width > proxy.size.height
-            PlayerPanel(kind: kind, tint: tint, close: closePanel)
+            PlayerPanel(kind: kind, tint: tint, close: closePanel, open: open, lock: { closePanel(); isLocked = true })
+                .id(kind)
                 .frame(width: isWide ? Self.panelWidth : nil)
                 .frame(maxWidth: isWide ? nil : .infinity).frame(height: isWide ? nil : proxy.size.height * 0.52)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isWide ? .trailing : .bottom)
@@ -129,7 +148,7 @@ struct PlayerScreen: View {
                     .multilineTextAlignment(.center).shadow(color: .black, radius: 1).shadow(color: .black.opacity(0.9), radius: 4)
                     .padding(.horizontal, 40).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.trailing, panel != nil && proxy.size.width > proxy.size.height ? Self.panelWidth : 0)
-                    .padding(.bottom, showsControls && panel == nil ? 128 : 26)
+                    .padding(.bottom, usesBars ? 34 : showsControls && panel == nil ? 128 : 26)
             }
             .allowsHitTesting(false)
         }
@@ -255,16 +274,11 @@ struct PlayerScreen: View {
 
     private var choices: some View {
         HStack(spacing: 24) {
-            choice(qualityLabel) { open(.quality) }.accessibilityIdentifier("player-quality")
+            choice(player.qualityLabel) { open(.quality) }.accessibilityIdentifier("player-quality")
             choice("Audio and subtitles") { open(.tracks) }.accessibilityIdentifier("player-tracks")
             if !player.isLive, player.item?.title.format != "MOVIE" { choice("Episodes") { open(.episodes) }.accessibilityIdentifier("player-episodes") }
             if !player.isOffline, !player.isLive, sources.enabled.count > 1 { choice("Source") { open(.source) } }
         }
-    }
-
-    private var qualityLabel: String {
-        if let height = player.currentHeight { return player.quality == .auto ? "Auto, \(height)p" : "\(height)p" }
-        return player.quality.label
     }
 
     private var timeline: some View {
@@ -308,8 +322,120 @@ struct PlayerScreen: View {
                 Button { player.skipCurrentRange() } label: { Label(skip.kind.label, systemImage: "forward.fill") }.buttonStyle(MainButtonStyle())
             }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 28).padding(.bottom, showsControls ? 130 : 34)
+        .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, usesBars ? max(28, bar - 40) : 28).padding(.bottom, showsControls && !usesBars ? 130 : 40)
         .animation(.spring(duration: 0.3), value: player.skip).animation(.spring(duration: 0.3), value: player.nextCountdown == nil)
+    }
+
+    // MARK: Controls beside the picture
+
+    /// Everything sits in the black bars, so no button covers the video. The
+    /// main buttons go on the side without the camera cutout.
+    private var barControls: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(player.item?.heading ?? "").font(.system(.subheadline, weight: .bold).width(.expanded)).lineLimit(1)
+                    Text(player.item.map(model.line) ?? "").font(.footnote).foregroundStyle(.white.opacity(0.88)).lineLimit(1).accessibilityIdentifier("player-episode")
+                }
+                .shadow(color: .black.opacity(0.7), radius: 5)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 30)
+                .background { LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom) }
+                .allowsHitTesting(false)
+                Spacer()
+                if !player.isLive { edgeTimeline }
+            }
+            .padding(.horizontal, bar)
+            HStack(spacing: 0) {
+                if cutoutOnLeft { sideTools; Spacer(); sideTransport } else { sideTransport; Spacer(); sideTools }
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private var columnWidth: CGFloat { min(bar, 96) }
+
+    private var sideTools: some View {
+        VStack(spacing: 0) {
+            sideControl("xmark", "Close") { player.close() }.accessibilityIdentifier("player-close")
+            downloadButton
+            Spacer(minLength: 0)
+            sideControl("captions.bubble", "Audio and subtitles") { open(.tracks) }.accessibilityIdentifier("player-tracks")
+            sideControl("ellipsis", "More") { open(.more) }.accessibilityIdentifier("player-more")
+            VStack(spacing: 1) {
+                if player.isLive {
+                    HStack(spacing: 5) { Circle().fill(Theme.danger).frame(width: 7, height: 7); Text("Live") }.font(.footnote.weight(.bold))
+                } else {
+                    Text(clock(scrub ?? player.position)).font(.footnote.weight(.bold).monospacedDigit()).accessibilityIdentifier("player-time")
+                    Text(player.duration > 0 ? "−" + clock(max(0, player.duration - (scrub ?? player.position))) : " ").font(.caption.weight(.medium).monospacedDigit()).foregroundStyle(.white.opacity(0.65))
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.7).frame(height: 34).padding(.horizontal, 4)
+        }
+        .padding(.vertical, 14).frame(width: columnWidth)
+    }
+
+    private var sideTransport: some View {
+        VStack(spacing: 0) {
+            if !player.isLive {
+                if player.item?.title.format != "MOVIE" { sideControl("list.bullet", "Episodes") { open(.episodes) }.accessibilityIdentifier("player-episodes") } else { Color.clear.frame(width: 46, height: 46) }
+                Spacer(minLength: 0)
+                sideControl("gobackward.\(settings.seekStep)", "Back \(settings.seekStep) seconds", size: 27) { player.seek(by: -Double(settings.seekStep)); keepControls() }
+            }
+            Spacer(minLength: 0)
+            Button { player.togglePlay(); keepControls() } label: {
+                Image(systemName: player.phase == .playing ? "pause.fill" : player.phase == .finished ? "arrow.counterclockwise" : "play.fill").font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(Theme.ink).contentTransition(.symbolEffect(.replace)).frame(width: 62, height: 62).background(tint, in: Circle())
+            }
+            .buttonStyle(PressStyle()).disabled(player.phase.isBusy).opacity(player.phase.isBusy ? 0.5 : 1)
+            .accessibilityLabel(player.phase == .playing ? "Pause" : "Play").accessibilityIdentifier("player-toggle")
+            Spacer(minLength: 0)
+            if !player.isLive {
+                sideControl("goforward.\(settings.seekStep)", "Forward \(settings.seekStep) seconds", size: 27) { player.seek(by: Double(settings.seekStep)); keepControls() }
+                Spacer(minLength: 0)
+                sideControl("forward.end.fill", "Next episode", size: 20) { player.playNeighbour(1) }
+            }
+        }
+        .padding(.vertical, 14).frame(width: columnWidth)
+    }
+
+    private func sideControl(_ symbol: String, _ label: String, size: CGFloat = 19, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).font(.system(size: size, weight: .semibold)).frame(width: 60, height: 46).contentShape(Rectangle()) }
+            .buttonStyle(PressStyle()).accessibilityLabel(label)
+    }
+
+    /// A thin line on the picture's lower edge that thickens under a finger.
+    private var edgeTimeline: some View {
+        GeometryReader { proxy in
+            let length = max(player.duration, 0.1), shown = player.duration > 0 ? min(1, max(0, (scrub ?? player.position) / length)) : 0
+            ZStack(alignment: .bottomLeading) {
+                Color.clear
+                Rectangle().fill(.black.opacity(0.55)).frame(height: scrub == nil ? 6 : 14)
+                Rectangle().fill(.white.opacity(0.35)).frame(width: proxy.size.width * min(1, player.buffered / length), height: scrub == nil ? 6 : 14)
+                Rectangle().fill(tint).frame(width: proxy.size.width * shown, height: scrub == nil ? 6 : 14)
+                if let scrub {
+                    Text(clock(scrub)).font(.title3.weight(.bold).monospacedDigit()).padding(.horizontal, 12).padding(.vertical, 6).background(.black.opacity(0.75), in: Capsule())
+                        .fixedSize().frame(width: 100).offset(x: min(proxy.size.width - 100, max(0, proxy.size.width * shown - 50)), y: -26)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                hideTask?.cancel()
+                withAnimation(.spring(duration: 0.2)) { scrub = min(1, max(0, value.location.x / proxy.size.width)) * length }
+            }.onEnded { _ in
+                if let scrub { player.seek(to: scrub) }
+                withAnimation(.spring(duration: 0.2)) { scrub = nil }
+                keepControls()
+            })
+        }
+        .frame(height: 40).disabled(player.duration <= 0)
+        .accessibilityElement().accessibilityLabel("Position").accessibilityValue("\(clock(player.position)) of \(clock(player.duration))")
+        .accessibilityAdjustableAction { player.seek(by: $0 == .increment ? 10 : -10) }
+    }
+
+    private func findCutout() {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        guard let side = scene?.interfaceOrientation, side.isLandscape else { return }
+        withAnimation(.easeInOut(duration: 0.2)) { cutoutOnLeft = side == .landscapeRight }
     }
 
     // MARK: Pieces
@@ -358,6 +484,8 @@ private struct PlayerPanel: View {
     let kind: PlayerScreen.PanelKind
     let tint: Color
     let close: () -> Void
+    let open: (PlayerScreen.PanelKind) -> Void
+    let lock: () -> Void
     @State private var showsFile = false
     @State private var offers: [String: PlaybackItem?] = [:]
     @State private var episodes: [SourceEpisode] = []
@@ -374,6 +502,7 @@ private struct PlayerPanel: View {
         case .tracks: return "Audio and subtitles"
         case .source: return "Source"
         case .episodes: return "Episodes"
+        case .more: return "More"
         }
     }
 
@@ -393,6 +522,7 @@ private struct PlayerPanel: View {
                         case .tracks: tracks
                         case .source: source
                         case .episodes: episodeList
+                        case .more: more
                         }
                     }
                 }
@@ -426,6 +556,32 @@ private struct PlayerPanel: View {
             .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
         }
         .buttonStyle(PressStyle()).accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    @ViewBuilder private var more: some View {
+        option("Quality", detail: player.qualityLabel, isOn: false) { open(.quality) }.accessibilityIdentifier("player-quality")
+        if !player.isOffline, !player.isLive, sources.enabled.count > 1 { option("Source", detail: player.item?.sourceName, isOn: false) { open(.source) } }
+        if !player.isLive {
+            heading("Speed")
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { speed in
+                        Button { player.setSpeed(speed) } label: { Chip(text: speed == 1 ? "Normal" : "\(speed.formatted())×", isOn: settings.playbackSpeed == speed) }.buttonStyle(PressStyle())
+                    }
+                }
+            }
+            .scrollIndicators(.hidden).padding(.vertical, 6)
+            option("Previous episode", isOn: false) { player.playNeighbour(-1); close() }
+        }
+        if player.canPictureInPicture { option("Picture in picture", isOn: false) { player.togglePictureInPicture(); close() } }
+        HStack {
+            Text("AirPlay").font(.subheadline.weight(.medium))
+            Spacer()
+            RoutePicker(tint: tint).frame(width: 46, height: 46).accessibilityLabel("AirPlay")
+        }
+        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
+        option("Fill the screen", detail: "Cuts off a little at the top and bottom", isOn: false) { withAnimation { player.fillsScreen = true }; close() }
+        option("Lock controls", isOn: false, action: lock)
     }
 
     @ViewBuilder private var quality: some View {
@@ -533,5 +689,12 @@ private struct PlayerPanel: View {
             episodes = downloads.finished.filter { $0.titleKey == item.title.key && $0.audio == item.audio.rawValue }
                 .sorted { $0.episodeNumber < $1.episodeNumber }.map { model.playbackItem(for: $0, title: item.title).episode }
         }
+    }
+}
+
+private extension PlayerController {
+    var qualityLabel: String {
+        if let height = currentHeight { return quality == .auto ? "Auto, \(height)p" : "\(height)p" }
+        return quality.label
     }
 }

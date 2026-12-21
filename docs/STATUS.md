@@ -46,6 +46,10 @@ Version 1.2.0 fills in what a source leaves out (`EpisodeGuide`). A source's own
 
 Version 1.3.0 leaves Continue watching to Home only. Downloads has a new card in Library (covers of what is saved, overall progress) and a new page: storage at the top, then downloads in progress, then one card per show with each episode's picture. Downloads saved by earlier versions have no episode picture and show the cover with the number.
 
+## Episode map and side bars
+
+Version 1.4.0. Shows with more than 50 episodes open as a map of numbered squares (`EpisodeMap`), 49 at a time; a button switches between map and list. In landscape the player puts its buttons in the black bars beside the picture when each bar is at least 64 points wide, and over the picture otherwise (iPad, upright, filled screen, phones with a home button). Interface tests reach a long show through the debug-only `-longshow` argument, which repeats an open film.
+
 ## Known limits
 
 - AniList was removed completely, sign-in and catalogue. Kitsu replaces it. Kitsu lists the next broadcast for only a few shows, so the schedule is short; it has no list of recently aired episodes and no recommendations, so "More like this" is based on shared genres.

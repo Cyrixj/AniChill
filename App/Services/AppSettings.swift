@@ -24,6 +24,8 @@ final class AppSettings {
     /// Language of the last audio track the viewer picked by hand.
     var audioLanguage: String? { didSet { defaults.set(audioLanguage, forKey: "audioLanguage") } }
     var landscapePlayer: Bool { didSet { defaults.set(landscapePlayer, forKey: "landscapePlayer") } }
+    /// "map", "list", or nil to let the length of the show decide.
+    var episodeLayout: String? { didSet { defaults.set(episodeLayout, forKey: "episodeLayout") } }
     var finishedWelcome: Bool { didSet { defaults.set(finishedWelcome, forKey: "finishedWelcome") } }
 
     init(defaults: UserDefaults = .standard) {
@@ -47,6 +49,7 @@ final class AppSettings {
         subtitleScale = defaults.object(forKey: "subtitleScale") as? Double ?? 1
         audioLanguage = defaults.string(forKey: "audioLanguage")
         landscapePlayer = flag("landscapePlayer", true)
+        episodeLayout = defaults.string(forKey: "episodeLayout")
         finishedWelcome = flag("finishedWelcome", false)
     }
 

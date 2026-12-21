@@ -82,6 +82,9 @@ final class JourneyTests: XCTestCase {
         app.buttons["Add to watchlist"].tap()
         app.buttons["episode-1"].tap()
         expectPlayback("07-player")
+        app.buttons["player-more"].tap()
+        sleep(1)
+        shot("08a-player-more")
         app.buttons["player-quality"].tap()
         sleep(1)
         shot("08-player-quality")
@@ -170,6 +173,49 @@ final class JourneyTests: XCTestCase {
         app.buttons["player-episodes"].tap()
         sleep(2)
         shot("44-player-episode-pictures")
+    }
+
+    func testEpisodeMap() {
+        app.launchArguments = ["-uitest", "-opencinema", "-longshow"]
+        app.launch()
+        XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 40))
+        tab("Search")
+        app.searchFields.firstMatch.tap()
+        app.searchFields.firstMatch.typeText("caminandes\n")
+        let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Caminandes'")).firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 40))
+        show.tap()
+        XCTAssertTrue(app.buttons["cell-1"].waitForExistence(timeout: 30), "a long show opens as a map")
+        app.swipeUp()
+        sleep(1)
+        app.buttons["go-to-episode"].tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("285")
+        app.alerts.buttons["Go"].tap()
+        XCTAssertTrue(app.buttons["cell-285"].waitForExistence(timeout: 10), "the map jumps to the episode")
+        XCTAssertTrue(app.buttons["episode-285"].exists, "the chosen episode is shown above the map")
+        // Everything up to here counts as watched, then the next one plays.
+        app.buttons["Select"].tap()
+        app.buttons["Select these"].tap()
+        app.buttons["Watched state"].tap()
+        app.buttons["Mark as watched"].tap()
+        sleep(2)
+        shot("50-episode-map")
+        app.buttons["block-7"].tap()
+        XCTAssertTrue(app.buttons["cell-366"].waitForExistence(timeout: 5))
+        app.buttons["cell-350"].tap()
+        XCTAssertTrue(app.buttons["episode-350"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot("51-episode-map-end")
+        app.buttons["episode-350"].tap()
+        expectPlayback("52-map-player")
+        app.buttons["player-close"].tap()
+        XCTAssertTrue(app.buttons["episode-layout"].waitForExistence(timeout: 15))
+        app.buttons["episode-layout"].tap()
+        XCTAssertTrue(app.buttons["cell-350"].waitForNonExistence(timeout: 5), "list view")
+        sleep(1)
+        shot("53-episode-list")
     }
 
     func testAnimePageAndSettings() {

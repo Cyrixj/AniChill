@@ -338,7 +338,13 @@ final class EpisodePicker {
                 guard let binding = try await sources.match(title, in: id) else { return (id, nil, [], .missing) }
                 ref = binding.ref
             }
-            let episodes = try await sources.episodes(ref, in: id)
+            var episodes = try await sources.episodes(ref, in: id)
+            #if DEBUG
+            // Interface tests need a long show; the open films stand in for it.
+            if ProcessInfo.processInfo.arguments.contains("-longshow"), let first = episodes.first {
+                episodes = (1...366).map { SourceEpisode(ref: first.ref + "/\($0)", number: Double($0)) }
+            }
+            #endif
             return (id, ref, episodes, .found(sub: episodes.contains(where: \.hasSub), dub: episodes.contains(where: \.hasDub), count: episodes.count))
         } catch { return (id, nil, [], .failed(error.localizedDescription)) }
     }
@@ -386,6 +392,10 @@ private struct EpisodeSection: View {
     @Environment(SourceManager.self) private var sources
     private let span = 50
 
+    private var canMap: Bool { picker.episodes.count > 14 }
+    /// Long shows open as a map until the viewer chooses otherwise.
+    private var showsMap: Bool { canMap && (settings.episodeLayout.map { $0 == "map" } ?? (picker.episodes.count > span)) }
+
     private var ordered: [SourceEpisode] { newestFirst ? picker.episodes.reversed() : picker.episodes }
     private var visible: [SourceEpisode] {
         guard ordered.count > span else { return ordered }
@@ -398,8 +408,16 @@ private struct EpisodeSection: View {
                 Text(title.format == "MOVIE" ? "Watch" : "Episodes").font(.sectionTitle).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if picker.episodes.count > 1 {
-                    Button { newestFirst.toggle(); hasBrowsed = true; range = 0 } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 40, height: 40) }
-                        .accessibilityLabel(newestFirst ? "Show oldest first" : "Show newest first")
+                    if !showsMap {
+                        Button { newestFirst.toggle(); hasBrowsed = true; range = 0 } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 40, height: 40) }
+                            .accessibilityLabel(newestFirst ? "Show oldest first" : "Show newest first")
+                    }
+                    if canMap {
+                        Button { withAnimation(.easeOut(duration: 0.2)) { settings.episodeLayout = showsMap ? "list" : "map" } } label: {
+                            Image(systemName: showsMap ? "list.bullet" : "square.grid.3x3.fill").frame(width: 40, height: 40)
+                        }
+                        .accessibilityLabel(showsMap ? "Show as a list" : "Show as a map").accessibilityIdentifier("episode-layout")
+                    }
                     Button(selecting ? "Done" : "Select") { withAnimation { selecting.toggle() }; selected = [] }.font(.subheadline.weight(.bold))
                 }
             }
@@ -486,6 +504,13 @@ private struct EpisodeSection: View {
                 }
             }
             .padding(.horizontal, Theme.gutter)
+        } else if showsMap {
+            EpisodeMap(title: title, episodes: picker.episodes, audio: picker.audio, progress: progress, next: next, tint: tint, selecting: selecting, selected: $selected) {
+                picker.play($0, title: title, model: model)
+            } download: { episode in
+                if let module = picker.module, let ref = picker.itemRef { model.download(title, [episode], module: module, itemRef: ref, audio: picker.audio) }
+            }
+            .id(picker.module)
         } else {
             if ordered.count > span {
                 ScrollView(.horizontal) {
@@ -514,7 +539,7 @@ private struct EpisodeSection: View {
     }
 }
 
-private struct EpisodeRow: View {
+struct EpisodeRow: View {
     let title: Title
     let episode: SourceEpisode
     let info: EpisodeInfo?

@@ -32,6 +32,8 @@ final class PlayerController: NSObject {
     private(set) var notice: String?
     private(set) var isPictureInPictureActive = false
     private(set) var canPictureInPicture = false
+    /// Shape of the picture, once known.
+    private(set) var videoSize = CGSize.zero
     /// Counts down once an episode has ended and another follows.
     private(set) var nextCountdown: Int?
     var isPresented = false
@@ -201,10 +203,11 @@ final class PlayerController: NSObject {
                 Task { @MainActor in self?.statusChanged(status, error, for: item) }
             },
             playerItem.observe(\.presentationSize) { [weak self] item, _ in
-                let height = Int(item.presentationSize.height)
+                let size = item.presentationSize, height = Int(size.height)
                 Task { @MainActor in
                     guard let self, self.player.currentItem === item, height > 0 else { return }
                     self.currentHeight = height
+                    self.videoSize = size
                 }
             }
         ]
