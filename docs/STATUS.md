@@ -21,7 +21,7 @@ Branch `rebuild/1.0`. The 0.x release on `main` is untouched. The new app has it
 
 ## Needs a real iPhone or iPad
 
-Picture in Picture, AirPlay, lock screen controls, downloads continuing while the app is closed, turning to landscape, long sessions, and behaviour on mobile data.
+Startup speed (the simulator in CI takes 2.6 to 5.5 seconds with a debug build, which says little about a phone), Picture in Picture, AirPlay, lock screen controls, downloads continuing while the app is closed, turning to landscape, long sessions, and behaviour on mobile data.
 
 ## Not verified
 

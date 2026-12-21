@@ -41,8 +41,9 @@ final class JourneyTests: XCTestCase {
         while Date() < end {
             // Controls hide themselves; a tap away from the centre brings them back.
             if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
-            if live { if toggle.exists, toggle.label == "Pause" { reached = 5; break } }
-            else if clock.exists { reached = seconds(clock.label); if reached >= 4 { break } }
+            if live { if (try? toggle.snapshot())?.label == "Pause" { reached = 5; break } }
+            // A snapshot can't fail the test if the controls hide in between.
+            else if let shown = try? clock.snapshot() { reached = seconds(shown.label); if reached >= 4 { break } }
             usleep(700_000)
         }
         shot(name)
