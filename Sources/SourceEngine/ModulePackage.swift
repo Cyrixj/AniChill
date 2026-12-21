@@ -112,7 +112,7 @@ public struct ModulePackage: Sendable {
         guard data.count <= Self.maxArchiveBytes else { throw PackageError.tooLarge }
         let digest = Self.digest(data)
         if let expected = listing?.sha256, expected != digest { throw PackageError.digestMismatch }
-        guard let zip = try? Archive(data: data, accessMode: .read) else { throw PackageError.unreadable }
+        guard let zip = try? Archive(data: data, accessMode: .read, pathEncoding: nil) else { throw PackageError.unreadable }
 
         var files: [String: Data] = [:]
         var expanded: UInt64 = 0
