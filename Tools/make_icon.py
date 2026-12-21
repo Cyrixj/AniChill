@@ -1,0 +1,34 @@
+"""Draws the app icon: a play mark with a slice of cold light through it."""
+import math, sys
+import cairocffi as cairo
+
+S = 1024
+surface = cairo.ImageSurface(cairo.FORMAT_RGB24, S, S)
+c = cairo.Context(surface)
+bg = cairo.LinearGradient(0, 0, S, S)
+bg.add_color_stop_rgb(0, .085, .10, .135); bg.add_color_stop_rgb(1, .03, .034, .048)
+c.set_source(bg); c.paint()
+glow = cairo.RadialGradient(690, 330, 20, 620, 420, 640)
+glow.add_color_stop_rgba(0, .55, .88, .83, .30); glow.add_color_stop_rgba(1, .55, .88, .83, 0)
+c.set_source(glow); c.paint()
+
+def play(cx, cy, r, corner):
+    pts = [(cx + r * math.cos(a), cy + r * math.sin(a)) for a in (0, 2 * math.pi / 3, 4 * math.pi / 3)]
+    n = len(pts); c.new_path()
+    for i in range(n):
+        p, q, s = pts[i - 1], pts[i], pts[(i + 1) % n]
+        def toward(a, b, d):
+            l = math.hypot(b[0] - a[0], b[1] - a[1]); return a[0] + (b[0] - a[0]) * d / l, a[1] + (b[1] - a[1]) * d / l
+        a, b = toward(q, p, corner), toward(q, s, corner)
+        (c.move_to if i == 0 else c.line_to)(*a); c.curve_to(*toward(q, a, corner * .42), *toward(q, b, corner * .42), *b)
+    c.close_path()
+
+c.save(); play(470, 512, 372, 120); c.clip()
+g = cairo.LinearGradient(250, 180, 860, 760)
+g.add_color_stop_rgb(0, .97, 1, .99); g.add_color_stop_rgb(.55, .55, .88, .83); g.add_color_stop_rgb(1, .22, .52, .58)
+c.set_source(g); c.paint()
+c.translate(500, 512); c.rotate(math.radians(-32))
+c.rectangle(-900, 40, 1800, 46); c.set_source_rgb(.055, .066, .09); c.fill()
+c.rectangle(-900, 118, 1800, 18); c.set_source_rgb(.055, .066, .09); c.fill()
+c.restore()
+surface.write_to_png(sys.argv[1])

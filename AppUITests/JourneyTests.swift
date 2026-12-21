@@ -1,0 +1,170 @@
+import XCTest
+
+/// Walks the app the way a viewer would, over the real network, and keeps a
+/// screenshot of every stop.
+final class JourneyTests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func tab(_ name: String) { app.tabBars.buttons[name].firstMatch.tap() }
+
+    private func seconds(_ text: String) -> Int { text.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 } }
+
+    private func expectPlayback(_ name: String, live: Bool = false) {
+        let toggle = app.buttons["player-toggle"]
+        let clock = app.staticTexts["player-time"]
+        let end = Date().addingTimeInterval(75)
+        var reached = 0
+        while Date() < end {
+            // Controls hide themselves; a tap away from the centre brings them back.
+            if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+            if live { if toggle.exists, toggle.label == "Pause" { reached = 5; break } }
+            else if clock.exists { reached = seconds(clock.label); if reached >= 4 { break } }
+            usleep(700_000)
+        }
+        shot(name)
+        XCTAssertGreaterThanOrEqual(reached, 4, "\(name): video never started")
+    }
+
+    func testDiscoverPlayAndResume() {
+        app.launchArguments = ["-uitest", "-opencinema"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Watch"].firstMatch.waitForExistence(timeout: 40), "home feed")
+        sleep(3)
+        shot("01-home")
+        app.swipeUp()
+        sleep(3)
+        shot("02-home-shelves")
+        tab("Discover")
+        sleep(5)
+        shot("03-discover")
+        tab("Search")
+        shot("04-search-start")
+        app.searchFields.firstMatch.tap()
+        app.searchFields.firstMatch.typeText("caminandes\n")
+        let result = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Caminandes'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 40))
+        sleep(2)
+        shot("05-search-results")
+        result.tap()
+        XCTAssertTrue(app.buttons["episode-1"].waitForExistence(timeout: 30))
+        sleep(2)
+        shot("06-title")
+        app.buttons["Add to watchlist"].tap()
+        app.buttons["episode-1"].tap()
+        expectPlayback("07-player")
+        app.buttons["player-quality"].tap()
+        sleep(1)
+        shot("08-player-quality")
+        app.buttons["Done"].firstMatch.tap()
+        if !app.buttons["player-close"].waitForExistence(timeout: 2) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        app.buttons["player-close"].tap()
+        XCTAssertTrue(app.buttons["episode-1"].waitForExistence(timeout: 15))
+        tab("Library")
+        sleep(2)
+        shot("09-library")
+
+        // Restart: the watchlist, position and source must still be there.
+        app.terminate()
+        app.launchArguments = ["-uitest", "-keep"]
+        app.launch()
+        tab("Library")
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Continue Caminandes'")).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 20), "continue watching after a restart")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Caminandes'")).firstMatch.exists, "watchlist after a restart")
+        resume.tap()
+        expectPlayback("10-resumed")
+    }
+
+    func testAnimePageAndSettings() {
+        app.launchArguments = ["-uitest", "-opencinema"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Watch"].firstMatch.waitForExistence(timeout: 40))
+        app.buttons["Watch"].firstMatch.tap()
+        sleep(6)
+        shot("11-anime-title")
+        app.swipeUp()
+        sleep(2)
+        shot("12-anime-title-lower")
+        tab("Settings")
+        sleep(1)
+        shot("13-settings")
+    }
+
+    func testAddSynthetiqRepositoryAndWatchBroadcaster() {
+        app.launchArguments = ["-uitest"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Add a module repository"].waitForExistence(timeout: 20))
+        shot("20-welcome")
+        app.buttons["Add a module repository"].tap()
+        XCTAssertTrue(app.buttons["add-repository"].waitForExistence(timeout: 10))
+        app.buttons["add-repository"].tap()
+        let field = app.textFields["repository-address"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("github.com/kas021/Synthetiq-Modules\n")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 30), "repository opens")
+        search.tap()
+        search.typeText("DW Live")
+        let module = app.buttons["module-dw-live-v1"]
+        XCTAssertTrue(module.waitForExistence(timeout: 10))
+        module.tap()
+        shot("21-repository")
+        let review = app.buttons["review-install"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        review.tap()
+        XCTAssertTrue(app.buttons["approve-install"].waitForExistence(timeout: 30))
+        sleep(1)
+        shot("22-quick-review")
+        app.buttons["approve-install"].tap()
+        XCTAssertTrue(app.buttons["approve-install"].waitForNonExistence(timeout: 20))
+        if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
+        tab("Discover")
+        let source = app.buttons.matching(NSPredicate(format: "label CONTAINS 'DW Live'")).firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        source.tap()
+        let channel = app.buttons["Watch DW English live"]
+        XCTAssertTrue(channel.waitForExistence(timeout: 30))
+        shot("23-live-channels")
+        channel.tap()
+        expectPlayback("24-live-player", live: true)
+    }
+
+    func testDownloadFromTheApp() {
+        app.launchArguments = ["-uitest", "-opencinema", "-downloadsOnWiFiOnly", "NO"]
+        app.launch()
+        tab("Discover")
+        let source = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Open Cinema'")).firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        source.tap()
+        let film = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Caminandes'")).firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 20))
+        sleep(2)
+        shot("30-source-shelves")
+        film.tap()
+        XCTAssertTrue(app.buttons["episode-3"].waitForExistence(timeout: 20))
+        app.buttons["Download"].firstMatch.tap()
+        tab("Library")
+        app.buttons["open-downloads"].tap()
+        sleep(4)
+        shot("31-downloads")
+        let saved = app.buttons["saved-1"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 240), "download finishes")
+        shot("32-downloaded")
+        saved.tap()
+        expectPlayback("33-offline-player")
+    }
+}

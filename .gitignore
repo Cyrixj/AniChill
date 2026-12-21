@@ -4,3 +4,5 @@ DerivedData/
 *.ipa
 Payload/
 .DS_Store
+Generated/
+shots/

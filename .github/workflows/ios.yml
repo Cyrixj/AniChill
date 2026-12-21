@@ -2,6 +2,7 @@ name: AniChill
 on:
   workflow_dispatch:
   push:
+    branches-ignore: [main]
   pull_request:
 permissions:
   contents: read
@@ -10,6 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   core:
+    name: Core tests
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -17,6 +19,107 @@ jobs:
       - name: Unit tests
         run: swift test --parallel
       - name: Live service tests
-        # External services can be down; this reports without blocking a build.
+        # Outside services can be down; this reports without blocking a build.
         continue-on-error: true
-        run: ANICHILL_LIVE=1 swift test --filter "Live|testLiveAniList" 2>&1 | grep -vE "^\[|Compiling" 
+        run: ANICHILL_LIVE=1 swift test --filter "Live"
+
+  ipa:
+    name: Unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choose the newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild -version
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project AniChill.xcodeproj -scheme AniChill -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | grep -E "error:|warning: .*App/|BUILD|\*\*"
+      - name: Package and check
+        run: |
+          mkdir Payload && cp -R DerivedData/Build/Products/Release-iphoneos/AniChill.app Payload/
+          zip -qry AniChill-1.0.0-unsigned.ipa Payload
+          lipo -archs Payload/AniChill.app/AniChill
+          plutil -p Payload/AniChill.app/Info.plist | grep -E "Identifier|MinimumOS|ShortVersion|DTSDKName|BackgroundModes"
+          ls -la Payload/AniChill.app AniChill-1.0.0-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: AniChill-unsigned, path: AniChill-1.0.0-unsigned.ipa, compression-level: 0 }
+
+  simulator:
+    name: Simulator tests
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choose the newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+      - run: brew install xcodegen && xcodegen generate
+      - name: Pick simulators
+        run: |
+          xcrun simctl list devices available | grep -E "^--|iPhone|iPad" | head -60
+          pick() { xcrun simctl list devices available -j | python3 -c "
+          import json,sys,re
+          d=json.load(sys.stdin)['devices'];o=[]
+          for r,l in d.items():
+            m=re.search(r'iOS-(\d+)-(\d+)',r)
+            if m: o+=[((int(m[1]),int(m[2])),x['name'],x['udid']) for x in l if re.search(sys.argv[1],x['name'])]
+          o.sort();print(o[-1][2])" "$1"; }
+          echo "PHONE=$(pick 'iPhone.*Pro Max')" >> "$GITHUB_ENV"
+          echo "PAD=$(pick 'iPad (Air|Pro)')" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO | grep -E "error:|BUILD|\*\*"
+      - name: Start the fixture server
+        run: |
+          nohup python3 Tools/fixture_server.py 8123 > server.log 2>&1 &
+          sleep 1; curl -sf http://127.0.0.1:8123/master.m3u8 | head -3
+          xcrun simctl boot "$PHONE" || true; xcrun simctl bootstatus "$PHONE" -b
+      - name: Playback, download and source tests
+        id: integration
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData \
+            -only-testing:AniChillTests -resultBundlePath integration.xcresult | grep -E "error:|passed|failed|Executed|\*\*"
+      - name: Whole-app journeys
+        id: journeys
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData \
+            -only-testing:AniChillUITests -resultBundlePath journeys.xcresult | grep -E "error:|passed|failed|Executed|\*\*"
+      - name: iPad layout
+        if: always()
+        continue-on-error: true
+        run: |
+          xcrun simctl shutdown all; xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b
+          xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PAD" -derivedDataPath DerivedData \
+            -only-testing:AniChillUITests/JourneyTests/testAnimePageAndSettings -resultBundlePath pad.xcresult | grep -E "error:|passed|failed|Executed|\*\*"
+      - name: Collect screenshots
+        if: always()
+        run: |
+          mkdir -p shots
+          for b in journeys pad; do [ -d $b.xcresult ] && xcrun xcresulttool export attachments --path $b.xcresult --output-path shots/$b || true; done
+          python3 - <<'P'
+          import json,os
+          for b in ('journeys','pad'):
+              m='shots/%s/manifest.json'%b
+              if not os.path.exists(m): continue
+              for t in json.load(open(m)):
+                  for a in t['attachments']:
+                      s='shots/%s/%s'%(b,a['exportedFileName'])
+                      if os.path.exists(s): os.rename(s,'shots/%s-%s.%s'%(b,a.get('suggestedHumanReadableName','x').split('_')[0],s.rsplit('.',1)[-1]))
+          P
+          ls shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: shots }
+      - name: Result
+        if: steps.integration.outcome != 'success' || steps.journeys.outcome != 'success'
+        run: exit 1

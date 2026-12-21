@@ -1,0 +1,164 @@
+import AVFoundation
+import LibraryCore
+import MediaCore
+import SourceEngine
+import XCTest
+@testable import AniChill
+
+/// Real AVPlayer playback against Tools/fixture_server.py.
+@MainActor
+final class PlayerTests: XCTestCase {
+    static let base = URL(string: ProcessInfo.processInfo.environment["ANICHILL_MEDIA"] ?? "http://127.0.0.1:8123")!
+    private var player: PlayerController!
+    private var settings: AppSettings!
+    private var saved: [(episode: Double, position: Double, finished: Bool)] = []
+
+    override func setUp() async throws {
+        let defaults = UserDefaults(suiteName: "player-tests")!
+        defaults.removePersistentDomain(forName: "player-tests")
+        settings = AppSettings(defaults: defaults)
+        player = PlayerController(settings: settings)
+        player.stallLimit = 3
+        player.startLimit = 8
+        saved = []
+        player.saveProgress = { [unowned self] item, position, _, finished in self.saved.append((item.episode.number, position, finished)) }
+    }
+
+    override func tearDown() async throws { player.close() }
+
+    private func candidate(_ path: String, height: Int? = nil, headers: [String: String] = [:]) -> StreamCandidate {
+        StreamCandidate(url: Self.base.appendingPathComponent(path), headers: headers, isHLS: path.hasSuffix("m3u8"), height: height, label: path, sourceName: "Fixture")
+    }
+
+    private func item(_ number: Double = 1) -> PlaybackItem {
+        PlaybackItem(title: Title(key: "test:1", name: "Fixture"), episode: SourceEpisode(ref: "\(number)", number: number), moduleId: "fixture", sourceName: "Fixture", itemRef: "x", audio: .sub)
+    }
+
+    private func serve(_ candidates: [StreamCandidate], subtitles: [ExternalSubtitle] = [], skips: [SkipRange] = []) {
+        player.resolve = { _, _ in ResolvedEpisode(candidates: candidates, subtitles: subtitles, skips: skips) }
+    }
+
+    private func wait(_ what: String, seconds: Double = 25, _ condition: @MainActor () -> Bool) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTFail("Timed out waiting for \(what); phase \(player.phase), position \(player.position), stream \(player.current?.label ?? "none")")
+        throw CancellationError()
+    }
+
+    func testHLSPlaysWithTracksAndQualities() async throws {
+        serve([candidate("master.m3u8")])
+        player.open(item())
+        try await wait("playback") { player.phase == .playing && player.position > 2 }
+        try await wait("tracks") { player.audioOptions.count == 2 && player.variantHeights == [1080, 720, 360] }
+        XCTAssertEqual(player.duration, 40, accuracy: 0.6)
+        let english = try XCTUnwrap(player.audioOptions.first { $0.language?.hasPrefix("en") == true })
+        player.selectAudio(english)
+        XCTAssertEqual(player.selectedAudio, english.id)
+        XCTAssertEqual(settings.audioLanguage, english.language)
+        XCTAssertTrue(player.selectedSubtitle.matches("en"), "English captions start by default")
+        player.seek(to: 20)
+        try await wait("seek") { player.position > 20.5 }
+        player.pause()
+        XCTAssertEqual(player.phase, .paused)
+        XCTAssertGreaterThan(try XCTUnwrap(saved.last).position, 20)
+    }
+
+    func testQualityLimitIsApplied() async throws {
+        settings.streamQuality = .height(360)
+        serve([candidate("master.m3u8")])
+        player.open(item())
+        try await wait("360p") { player.position > 2 && player.currentHeight == 360 }
+        player.setQuality(.height(1080))
+        player.seek(to: 26)
+        try await wait("1080p") { player.currentHeight == 1080 }
+    }
+
+    func testMP4ResumesAndShowsOutsideSubtitles() async throws {
+        serve([candidate("episode.mp4")], subtitles: [ExternalSubtitle(url: Self.base.appendingPathComponent("external.vtt"), label: "English", language: "en")])
+        player.savedPosition = { _ in 10 }
+        player.open(item())
+        try await wait("resume") { player.phase == .playing && player.position > 9 }
+        XCTAssertLessThan(player.position, 16)
+        try await wait("caption") { player.subtitleText == "Outside file, second line." }
+        player.setSpeed(2)
+        try await wait("speed") { player.player.rate == 2 }
+    }
+
+    func testBrokenStreamFallsBackToTheNext() async throws {
+        serve([candidate("broken.m3u8"), candidate("missing.mp4"), candidate("master.m3u8", height: 100)])
+        player.open(item())
+        try await wait("fallback") { player.position > 1 && player.current?.label == "master.m3u8" }
+    }
+
+    func testStreamThatDiesContinuesElsewhereAtTheSamePoint() async throws {
+        serve([candidate("dies.m3u8"), candidate("master.m3u8", height: 100)])
+        player.open(item())
+        try await wait("first stream") { player.position > 2 }
+        XCTAssertEqual(player.current?.label, "dies.m3u8")
+        try await wait("switch", seconds: 60) { player.current?.label == "master.m3u8" && player.phase == .playing && player.position > 9 }
+    }
+
+    func testExpiredAddressIsRefreshed() async throws {
+        var refreshes = 0
+        player.resolve = { [unowned self] _, refresh in
+            if refresh { refreshes += 1 }
+            return ResolvedEpisode(candidates: [self.candidate(refresh ? "master.m3u8" : "broken.m3u8")])
+        }
+        player.open(item())
+        try await wait("fresh stream") { player.position > 1 }
+        XCTAssertEqual(refreshes, 1)
+    }
+
+    func testRequestHeadersReachTheVideoServer() async throws {
+        serve([candidate("guarded/master.m3u8", headers: ["Referer": "https://fixtures.example/"])])
+        player.open(item())
+        try await wait("guarded stream") { player.position > 1 }
+        player.close()
+        serve([candidate("guarded/master.m3u8")])
+        player.open(item())
+        try await wait("refusal") { if case .failed = player.phase { return true } else { return false } }
+        XCTAssertEqual(player.phase, .failed("The video server refused access to this stream. Choose another stream or source."))
+    }
+
+    func testAnotherSourceIsTriedLast() async throws {
+        player.resolve = { [unowned self] item, _ in
+            guard item.moduleId == "second" else { throw ModuleError.script("This source is down.") }
+            return ResolvedEpisode(candidates: [self.candidate("episode.mp4")])
+        }
+        player.alternative = { item, tried in
+            guard !tried.contains("second") else { return nil }
+            var next = item
+            next.moduleId = "second"
+            next.sourceName = "Second"
+            return next
+        }
+        player.open(item())
+        try await wait("second source") { player.position > 1 }
+        XCTAssertEqual(player.item?.sourceName, "Second")
+        settings.tryOtherSources = false
+        player.close()
+        player.open(item())
+        try await wait("message") { player.phase == .failed("This source is down.") }
+    }
+
+    func testEndSavesAndStartsTheNextEpisode() async throws {
+        serve([candidate("episode.mp4")])
+        player.neighbour = { [unowned self] item, offset in item.episode.number == 1 && offset == 1 ? self.item(2) : nil }
+        player.open(item(1), at: 36)
+        try await wait("countdown", seconds: 40) { player.nextCountdown != nil }
+        XCTAssertTrue(saved.contains { $0.episode == 1 && $0.finished })
+        try await wait("next episode", seconds: 30) { player.item?.episode.number == 2 && player.position > 1 }
+    }
+
+    func testIntroSkipping() async throws {
+        serve([candidate("episode.mp4")], skips: [SkipRange(kind: .intro, start: 1, end: 20)])
+        player.open(item())
+        try await wait("button") { player.skip?.kind == .intro }
+        player.skipCurrentRange()
+        try await wait("skip") { player.position >= 20 }
+        XCTAssertNil(player.skip)
+    }
+}
