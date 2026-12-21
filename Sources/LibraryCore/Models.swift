@@ -120,6 +120,11 @@ public struct ContinueEntry: Hashable, Sendable, Identifiable {
     public var title: Title
     public var progress: WatchProgress
     public var id: String { title.key }
+
+    public init(title: Title, progress: WatchProgress) {
+        self.title = title
+        self.progress = progress
+    }
     /// The episode to offer: the unfinished one, or the one after it.
     public var nextEpisode: Double { progress.watched ? progress.episode.rounded(.down) + 1 : progress.episode }
 }
