@@ -256,14 +256,16 @@ final class AppModel {
             let episode = guide.described(title, episode)
             return DownloadRecord(titleKey: title.key, titleName: title.name, poster: title.poster, episodeNumber: episode.number, episodeName: episode.title,
                            moduleId: module, sourceName: sources[module]?.name ?? "Source", itemRef: itemRef, episodeRef: episode.ref,
-                           audio: (episode.offers(audio) ? audio : (episode.hasSub ? .sub : .dub)).rawValue, quality: settings.downloadQuality)
+                           audio: (episode.offers(audio) ? audio : (episode.hasSub ? .sub : .dub)).rawValue, quality: settings.downloadQuality,
+                                  episodeImage: episode.image == title.poster ? nil : episode.image)
         }
         downloads.add(records)
         // Saving starts at once; names that aren't known yet follow.
         Task {
             await guide.load(title, episodes.map(\.number))
-            for record in records where EpisodeInfo.realName(record.episodeName) == nil {
-                if let name = guide.info(title, record.episodeNumber)?.name { downloads.rename(record.id, name) }
+            for record in records {
+                let info = guide.info(title, record.episodeNumber)
+                downloads.describe(record.id, name: info?.name, image: info?.image)
             }
         }
     }

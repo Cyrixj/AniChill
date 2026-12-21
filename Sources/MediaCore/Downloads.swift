@@ -13,6 +13,8 @@ public struct DownloadRecord: Codable, Hashable, Sendable, Identifiable {
     public var poster: String?
     public var episodeNumber: Double
     public var episodeName: String?
+    /// Missing in records saved before 1.3.0.
+    public var episodeImage: String?
     public var moduleId: String
     public var sourceName: String
     public var itemRef: String
@@ -44,13 +46,14 @@ public struct DownloadRecord: Codable, Hashable, Sendable, Identifiable {
     }
 
     public init(titleKey: String, titleName: String, poster: String?, episodeNumber: Double, episodeName: String?, moduleId: String,
-                sourceName: String, itemRef: String, episodeRef: String, audio: String, quality: QualityPreference, createdAt: Date = Date()) {
+                sourceName: String, itemRef: String, episodeRef: String, audio: String, quality: QualityPreference, episodeImage: String? = nil, createdAt: Date = Date()) {
         id = Self.identifier(titleKey: titleKey, episode: episodeNumber, audio: audio)
         self.titleKey = titleKey
         self.titleName = titleName
         self.poster = poster
         self.episodeNumber = episodeNumber
         self.episodeName = episodeName
+        self.episodeImage = episodeImage
         self.moduleId = moduleId
         self.sourceName = sourceName
         self.itemRef = itemRef

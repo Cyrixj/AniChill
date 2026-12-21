@@ -119,39 +119,6 @@ struct PosterGrid<Item: Identifiable, Cell: View>: View {
     }
 }
 
-struct WideCard: View {
-    let entry: ContinueEntry
-    let play: () -> Void
-
-    @Environment(AppModel.self) private var model
-    private var detail: String { entry.detail }
-
-    var body: some View {
-        Button(action: play) {
-            VStack(alignment: .leading, spacing: 9) {
-                Artwork(address: model.guide.info(entry.title, entry.nextEpisode)?.image ?? entry.title.banner ?? entry.title.poster).frame(width: 252, height: 142)
-                    .overlay { LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom) }
-                    .overlay {
-                        Image(systemName: "play.fill").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 46, height: 46).glass(in: Circle())
-                    }
-                    .overlay(alignment: .bottom) {
-                        if !entry.progress.watched { ProgressLine(value: entry.progress.fraction).padding(10) }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.corner))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                    Text(detail).font(.caption).foregroundStyle(Theme.muted)
-                }
-            }
-            .frame(width: 252)
-        }
-        .buttonStyle(PressStyle())
-        .accessibilityLabel("Continue \(entry.title.name), \(detail)")
-        .task(id: entry.nextEpisode) { await model.guide.load(entry.title, [entry.nextEpisode]) }
-    }
-}
-
 extension ContinueEntry {
     /// "Episode 8, 14 min left"
     var detail: String {

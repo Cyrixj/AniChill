@@ -107,9 +107,20 @@ final class DownloadManager {
         pump()
     }
 
-    func rename(_ id: String, _ name: String) {
-        guard queue[id] != nil else { return }
-        update(id) { $0.episodeName = name }
+    /// Fills in an episode's name and picture once the catalogue has them.
+    func describe(_ id: String, name: String?, image: String?) {
+        guard let record = queue[id] else { return }
+        update(id) {
+            if EpisodeInfo.realName(record.episodeName) == nil, let name { $0.episodeName = name }
+            if record.episodeImage == nil, let image { $0.episodeImage = image }
+        }
+    }
+
+    /// Done and waiting downloads together, by size where it is known.
+    var overallProgress: Double? {
+        let pending = active.filter { $0.state.isPending || $0.state == .paused }
+        guard !pending.isEmpty else { return nil }
+        return pending.reduce(0) { $0 + $1.progress } / Double(pending.count)
     }
 
     func pauseAll() { records.filter { $0.state.isPending }.forEach { pause($0.id) } }

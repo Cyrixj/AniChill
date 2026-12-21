@@ -109,15 +109,15 @@ final class JourneyTests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-uitest", "-keep"]
         app.launch()
-        tab("Library")
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Continue Caminandes'")).firstMatch
-        XCTAssertTrue(resume.waitForExistence(timeout: 20), "continue watching after a restart")
-        tab("Home")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Continue Caminandes'")).firstMatch.waitForExistence(timeout: 30), "continue bar on Home")
+        XCTAssertTrue(resume.waitForExistence(timeout: 30), "continue bar on Home after a restart")
         sleep(3)
         shot("09b-home-continue")
         tab("Library")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Caminandes'")).firstMatch.exists, "watchlist after a restart")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Caminandes'")).firstMatch.waitForExistence(timeout: 10), "watchlist after a restart")
+        XCTAssertFalse(app.staticTexts["Continue watching"].exists, "Library leaves continuing to Home")
+        tab("Home")
+        XCTAssertTrue(resume.waitForExistence(timeout: 20))
         resume.tap()
         expectPlayback("10-resumed")
     }
@@ -261,7 +261,13 @@ final class JourneyTests: XCTestCase {
         shot("31-downloads")
         let saved = app.buttons["saved-1"]
         XCTAssertTrue(saved.waitForExistence(timeout: 240), "download finishes")
+        sleep(2)
         shot("32-downloaded")
+        app.navigationBars.buttons.firstMatch.tap()
+        sleep(2)
+        shot("34-library-downloads-card")
+        app.buttons["open-downloads"].tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
         saved.tap()
         expectPlayback("33-offline-player")
     }
