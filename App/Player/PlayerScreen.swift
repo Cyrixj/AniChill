@@ -244,7 +244,7 @@ struct PlayerScreen: View {
         HStack(spacing: 14) {
             Text(clock(scrub ?? player.position)).font(.footnote.weight(.semibold).monospacedDigit()).fixedSize().accessibilityIdentifier("player-time")
             GeometryReader { proxy in
-                let length = max(player.duration, 0.1), shown = (scrub ?? player.position) / length
+                let length = max(player.duration, 0.1), shown = player.duration > 0 ? (scrub ?? player.position) / length : 0
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.22)).frame(height: scrub == nil ? 6 : 9)
                     Capsule().fill(.white.opacity(0.35)).frame(width: proxy.size.width * min(1, player.buffered / length), height: scrub == nil ? 6 : 9)
@@ -264,7 +264,7 @@ struct PlayerScreen: View {
             .frame(height: 34).disabled(player.duration <= 0)
             .accessibilityElement().accessibilityLabel("Position").accessibilityValue("\(clock(player.position)) of \(clock(player.duration))")
             .accessibilityAdjustableAction { player.seek(by: $0 == .increment ? 10 : -10) }
-            Text(clock(max(0, player.duration - (scrub ?? player.position))) + " left").font(.footnote.weight(.semibold).monospacedDigit()).foregroundStyle(.white.opacity(0.78)).fixedSize().padding(.trailing, 10)
+            Text(player.duration > 0 ? clock(max(0, player.duration - (scrub ?? player.position))) + " left" : "").font(.footnote.weight(.semibold).monospacedDigit()).foregroundStyle(.white.opacity(0.78)).fixedSize().padding(.trailing, 10)
         }
     }
 

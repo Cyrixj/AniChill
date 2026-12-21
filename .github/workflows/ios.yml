@@ -95,9 +95,11 @@ jobs:
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData \
             -only-testing:AniChillUITests -resultBundlePath journeys.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured"
       - name: iPad layout
+        id: pad
         if: always()
         continue-on-error: true
         run: |
+          set -o pipefail
           xcrun simctl shutdown all; xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PAD" -derivedDataPath DerivedData \
             -only-testing:AniChillUITests/JourneyTests/testAnimePageAndSettings -resultBundlePath pad.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured"
@@ -121,7 +123,7 @@ jobs:
         if: always()
         with: { name: screenshots, path: shots }
       - name: Result
-        if: steps.integration.outcome != 'success' || steps.journeys.outcome != 'success'
+        if: steps.integration.outcome != 'success' || steps.journeys.outcome != 'success' || steps.pad.outcome != 'success'
         run: exit 1
 
   # The owner asked for the IPA to be handed over directly. These two jobs, and

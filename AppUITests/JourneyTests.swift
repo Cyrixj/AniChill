@@ -126,8 +126,12 @@ final class JourneyTests: XCTestCase {
         app.launchArguments = ["-uitest", "-opencinema"]
         app.launch()
         XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 40))
+        // The page is still settling right after it appears.
+        sleep(4)
+        shot("10-first-screen")
         app.buttons["View details"].firstMatch.tap()
-        sleep(6)
+        XCTAssertTrue(app.buttons["source-menu"].waitForExistence(timeout: 12), "show page opens")
+        sleep(4)
         shot("11-anime-title")
         app.swipeUp()
         sleep(2)

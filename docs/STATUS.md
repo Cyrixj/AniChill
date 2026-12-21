@@ -28,6 +28,10 @@ Startup speed (the simulator in CI takes 2.6 to 5.5 seconds with a debug build, 
 - **Third-party modules other than DW Live.** The contract is implemented and tested, but most anime modules in the Synthetiq catalogue appear to use unlicensed streaming sites. They haven't been run, tuned or debugged, so none is claimed to work. The app's own source test shows where a module stops.
 - **Sub and dub switching** with a live source; it's covered by fixtures only.
 
+## Design
+
+Version 1.1.0 uses the "Cover deck" direction (B) from the design canvas: swipeable covers on Home, a page colour and tint taken from each poster, one glass bar in the player and options beside the picture. The page colour comes from `PosterColors` and `Ambient` in `App/Design/Ambient.swift`.
+
 ## Known limits
 
 - AniList was removed completely, sign-in and catalogue. Kitsu replaces it. Kitsu lists the next broadcast for only a few shows, so the schedule is short; it has no list of recently aired episodes and no recommendations, so "More like this" is based on shared genres.

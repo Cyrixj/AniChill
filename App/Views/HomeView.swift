@@ -173,12 +173,16 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Genres").font(.sectionTitle).padding(.horizontal, Theme.gutter).accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal) {
-                LazyHGrid(rows: [GridItem(.fixed(38), spacing: 10), GridItem(.fixed(38))], spacing: 10) {
-                    ForEach(CatalogueClient.genres, id: \.self) { genre in
-                        NavigationLink(value: Route.browse(name: genre, BrowseFilter(genres: [genre]))) { Chip(text: genre) }.buttonStyle(PressStyle())
+                VStack(alignment: .leading, spacing: 10) {
+                    // Every other genre, so both rows read left to right.
+                    ForEach(0..<2, id: \.self) { row in
+                        HStack(spacing: 10) {
+                            ForEach(Array(CatalogueClient.genres.enumerated()).filter { $0.offset % 2 == row }.map(\.element), id: \.self) { genre in
+                                NavigationLink(value: Route.browse(name: genre, BrowseFilter(genres: [genre]))) { Chip(text: genre) }.buttonStyle(PressStyle())
+                            }
+                        }
                     }
                 }
-                .frame(height: 88)
             }
             .contentMargins(.horizontal, Theme.gutter, for: .scrollContent).scrollIndicators(.hidden)
         }
