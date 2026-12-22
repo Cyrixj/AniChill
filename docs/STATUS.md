@@ -56,6 +56,10 @@ Version 1.4.1 raises the timeline above the system's swipe area after the owner 
 
 Version 1.5.0 adds an optional filter (`PictureEnhancer`): clean, sharpen, enlarge along edges, firm up lines, in Metal on every frame, off by default. It is adapted from AMD FSR 1 (see `THIRD_PARTY.md`). The normal player layer keeps running underneath, so picture in picture and AirPlay show the normal picture. HDR and copy-protected video are left alone. It turns itself off when the phone gets hot or a frame costs over 30 ms. Speed, heat and battery use are not measured on a real phone yet.
 
+## Touch controls
+
+Version 1.6.0. On the picture: swipe up or down on the right for volume and on the left for brightness, hold the right side for double speed, hold and slide for another place in the episode. The simulator has no system volume, so only the gesture and its display are tested there. Subtitles are remembered by track name, then by language with full dialogue first; sources without a language tag are read from the track's name.
+
 ## Known limits
 
 - AniList was removed completely, sign-in and catalogue. Kitsu replaces it. Kitsu lists the next broadcast for only a few shows, so the schedule is short; it has no list of recently aired episodes and no recommendations, so "More like this" is based on shared genres.

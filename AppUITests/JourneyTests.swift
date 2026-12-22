@@ -29,6 +29,9 @@ final class JourneyTests: XCTestCase {
         // iPad shows the tabs in the navigation bar instead.
         let bar = app.tabBars.buttons[name].firstMatch
         (bar.exists ? bar : app.buttons[name].firstMatch).tap()
+        // The first tap after a restart can come before the page listens.
+        sleep(1)
+        if bar.exists, !bar.isSelected { bar.tap() }
     }
 
     private func seconds(_ text: String) -> Int { text.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 } }
@@ -89,6 +92,19 @@ final class JourneyTests: XCTestCase {
         sleep(6)
         if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
         XCTAssertGreaterThan(seconds(app.staticTexts["player-time"].label), 25, "sliding moves forward")
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6))
+        right.press(forDuration: 1.5)
+        XCTAssertTrue(app.descendants(matching: .any)["boost-badge"].firstMatch.exists, "double speed while holding the right side")
+        shot("07c-double-speed")
+        sleep(6)
+        for (x, name) in [(0.7, "Volume"), (0.3, "Brightness")] {
+            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.6)).press(forDuration: 0.01, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.35)))
+            let readout = app.descendants(matching: .any)["level-readout"].firstMatch
+            XCTAssertTrue(readout.exists && readout.label.hasPrefix(name), "\(name) by swiping")
+            shot("07d-\(name.lowercased())")
+            sleep(6)
+        }
+        if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
         app.buttons["player-more"].tap()
         sleep(1)
         shot("08a-player-more")

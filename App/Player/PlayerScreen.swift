@@ -18,11 +18,19 @@ struct PlayerScreen: View {
     @State private var bounce: (forward: Bool, id: UUID)?
     @State private var isLocked = false
 
-    /// Hold anywhere on the picture, then slide: how far the finger has moved.
-    @GestureState private var slide: CGFloat?
+    /// Up and down sets brightness on the left and volume on the right. Holding
+    /// the right side doubles the speed; holding and sliding looks for a place.
+    private enum Touch: Equatable { case waiting, ignored, level(SystemLevels.Kind), speeding, seeking }
+    @GestureState private var finger: DragGesture.Value?
+    @State private var touch: Touch?
+    @State private var holdTimer: Task<Void, Never>?
+    @State private var lastHold = Date.distantPast
+    @State private var levelStart: (value: Double, offset: CGFloat)?
+    @State private var seekOffset: CGFloat = 0
     @State private var hold: (from: Double, to: Double)?
-    @State private var holdIsOver = false
-    @State private var holdTask: Task<Void, Never>?
+    @State private var level: (kind: SystemLevels.Kind, value: Double)?
+    @State private var showsBoost = false
+    @State private var readoutTask: Task<Void, Never>?
     /// The whole display, and whether the camera cutout is on its left.
     @State private var screen = CGSize.zero
     @State private var cutoutOnLeft = true
@@ -63,6 +71,8 @@ struct PlayerScreen: View {
             if !isLocked, panel == nil { corner }
             if let panel { sidePanel(panel) }
             if let hold { holdReadout(hold.from, hold.to).transition(.opacity) }
+            if let level { levelReadout(level.kind, level.value).transition(.opacity) }
+            if showsBoost { boostBadge.transition(.opacity) }
             if let notice = player.notice {
                 Text(notice).font(.subheadline.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 10).glass().frame(maxHeight: .infinity, alignment: .top).padding(.top, 14)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -84,10 +94,14 @@ struct PlayerScreen: View {
             player.updateNowPlaying()
         }
         .onAppear {
+            player.levels.attach(to: player.surface)
+            player.levels.onVolumeButton = { show(.volume, $0); clearReadouts() }
             if settings.landscapePlayer { AppDelegate.rotate(landscape: true) }
             keepControls()
         }
-        .onDisappear { AppDelegate.rotate(landscape: false) }
+        .onDisappear {
+            player.setBoost(false)
+            player.levels.detach() AppDelegate.rotate(landscape: false) }
         .onChange(of: player.phase) { _, phase in if phase == .playing { keepControls() } else { hideTask?.cancel(); showsControls = true } }
         .accessibilityAction(.magicTap) { player.togglePlay() }
     }
@@ -117,36 +131,121 @@ struct PlayerScreen: View {
         }
         .ignoresSafeArea()
         .gesture(MagnifyGesture().onEnded { value in withAnimation { player.fillsScreen = value.magnification > 1 } })
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.3).sequenced(before: DragGesture(minimumDistance: 0)).updating($slide) { value, state, _ in
-            if case .second(true, let drag) = value { state = drag?.translation.width ?? 0 }
-        })
-        .onChange(of: slide) { _, distance in slideChanged(distance) }
-        .sensoryFeedback(.impact(weight: .medium), trigger: slide != nil) { _, isHeld in isHeld && hold != nil }
+        .simultaneousGesture(DragGesture(minimumDistance: 0).updating($finger) { value, state, _ in state = value })
+        .onChange(of: finger) { _, value in if let value { fingerMoved(value) } else { fingerLifted() } }
+        .sensoryFeedback(.impact(weight: .medium), trigger: touch) { _, new in new == .speeding || new == .seeking }
     }
 
-    /// The video keeps playing while the finger looks for a place; letting go jumps there.
-    private func slideChanged(_ distance: CGFloat?) {
-        guard let distance else {
-            guard let hold, !holdIsOver else { return }
-            holdIsOver = true
-            if abs(hold.to - hold.from) >= 1 { player.seek(to: hold.to) }
-            holdTask = Task {
-                let wait: UInt64 = ProcessInfo.processInfo.arguments.contains("-uitest") ? 5000 : 500
-                try? await Task.sleep(nanoseconds: wait * 1_000_000)
-                if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { self.hold = nil } }
+    // MARK: One finger on the picture
+
+    private func fingerMoved(_ value: DragGesture.Value) {
+        let across = value.translation.width, up = -value.translation.height
+        let onRight = value.startLocation.x > screen.width / 2
+        switch touch {
+        case nil:
+            guard !isLocked, panel == nil else { touch = .ignored; return }
+            touch = .waiting
+            holdTimer?.cancel()
+            holdTimer = Task {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled, touch == .waiting else { return }
+                held(onRight: onRight)
             }
-            return
+        case .waiting:
+            guard max(abs(across), abs(up)) > 12 else { return }
+            holdTimer?.cancel()
+            // Swipes that start at the top or bottom edge belong to the system.
+            let isInside = value.startLocation.y > 44 && value.startLocation.y < screen.height - 44
+            guard abs(up) > abs(across) * 1.2, isInside else { touch = .ignored; return }
+            let kind: SystemLevels.Kind = onRight ? .volume : .brightness
+            touch = .level(kind)
+            levelStart = (player.levels.value(kind), up)
+        case .level(let kind):
+            guard let levelStart else { return }
+            let new = min(1, max(0, levelStart.value + (up - levelStart.offset) / max(1, screen.height * 0.7)))
+            player.levels.set(kind, to: new)
+            show(kind, new)
+        case .speeding:
+            // Sliding sideways turns the hold into a search for a place.
+            if abs(across) > 40 {
+                player.setBoost(false)
+                seekOffset = across
+                beginSeeking()
+            }
+        case .seeking:
+            guard let from = hold?.from else { return }
+            // Across the whole screen is a quarter of the episode, so small moves stay exact.
+            let reach = min(600, max(90, player.duration * 0.25))
+            hold = (from, min(max(0, player.duration - 1), max(0, from + (across - seekOffset) / max(1, screen.width) * reach)))
+        case .ignored: break
         }
-        guard !isLocked, !player.isLive, panel == nil, player.duration > 0 else { return }
-        if hold == nil || holdIsOver {
-            holdTask?.cancel()
-            holdIsOver = false
-            withAnimation(.easeOut(duration: 0.15)) { hold = (player.position, player.position) }
+    }
+
+    private func held(onRight: Bool) {
+        guard !player.isLive else { touch = .ignored; return }
+        // A tap would otherwise still count when the finger lifts.
+        if onRight, player.phase == .playing {
+            touch = .speeding
+            player.setBoost(true)
+            withAnimation(.easeOut(duration: 0.15)) { showsBoost = true }
+        } else if player.duration > 0 {
+            seekOffset = 0
+            beginSeeking()
         }
-        guard let from = hold?.from else { return }
-        // Across the whole screen is a quarter of the episode, so small moves stay exact.
-        let reach = min(600, max(90, player.duration * 0.25))
-        hold = (from, min(player.duration - 1, max(0, from + distance / max(1, screen.width) * reach)))
+    }
+
+    private func beginSeeking() {
+        readoutTask?.cancel()
+        touch = .seeking
+        withAnimation(.easeOut(duration: 0.15)) {
+            showsBoost = false
+            level = nil
+            hold = (player.position, player.position)
+        }
+    }
+
+    /// Letting go ends whatever the finger was doing, also when iOS cuts it short.
+    private func fingerLifted() {
+        holdTimer?.cancel()
+        let was = touch
+        touch = nil
+        levelStart = nil
+        if was == .speeding || was == .seeking { lastHold = Date() }
+        if was == .speeding { player.setBoost(false) }
+        if was == .seeking, let hold, abs(hold.to - hold.from) >= 1 { player.seek(to: hold.to) }
+        clearReadouts()
+    }
+
+    private func show(_ kind: SystemLevels.Kind, _ value: Double) {
+        readoutTask?.cancel()
+        withAnimation(.easeOut(duration: 0.1)) { level = (kind, value) }
+    }
+
+    private func clearReadouts() {
+        readoutTask?.cancel()
+        readoutTask = Task {
+            let wait: UInt64 = ProcessInfo.processInfo.arguments.contains("-uitest") ? 5000 : 500
+            try? await Task.sleep(nanoseconds: wait * 1_000_000)
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { hold = nil; level = nil; showsBoost = false } }
+        }
+    }
+
+    private func levelReadout(_ kind: SystemLevels.Kind, _ value: Double) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: kind == .brightness ? "sun.max.fill" : value <= 0.001 ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.body.weight(.semibold)).frame(width: 26)
+            ProgressLine(value: value, tint: tint).frame(width: 130)
+            Text("\(Int((value * 100).rounded()))%").font(.subheadline.weight(.bold).monospacedDigit()).frame(width: 48, alignment: .trailing)
+        }
+        .padding(.horizontal, 18).frame(height: 46).background(.black.opacity(0.72), in: Capsule())
+        .padding(.top, 18).frame(maxHeight: .infinity, alignment: .top).allowsHitTesting(false)
+        .accessibilityElement(children: .ignore).accessibilityLabel("\(kind == .volume ? "Volume" : "Brightness") \(Int((value * 100).rounded()))%").accessibilityIdentifier("level-readout")
+    }
+
+    private var boostBadge: some View {
+        HStack(spacing: 8) { Text("2×").font(.headline.weight(.heavy)); Image(systemName: "forward.fill").font(.subheadline) }
+            .padding(.horizontal, 18).frame(height: 46).background(.black.opacity(0.72), in: Capsule())
+            .padding(.top, 18).frame(maxHeight: .infinity, alignment: .top).allowsHitTesting(false)
+            .accessibilityElement(children: .ignore).accessibilityLabel("Double speed").accessibilityIdentifier("boost-badge")
     }
 
     private func holdReadout(_ from: Double, _ to: Double) -> some View {
@@ -174,7 +273,7 @@ struct PlayerScreen: View {
                 }
             }
             .onTapGesture(count: 2) {
-                guard !isLocked, !player.isLive, panel == nil else { return }
+                guard !isLocked, !player.isLive, panel == nil, Date().timeIntervalSince(lastHold) > 0.4 else { return }
                 player.seek(by: Double(forward ? settings.seekStep : -settings.seekStep))
                 let id = UUID()
                 withAnimation { bounce = (forward, id) }
@@ -185,6 +284,8 @@ struct PlayerScreen: View {
             }
             .onTapGesture {
                 if panel != nil { closePanel(); return }
+                // Lifting the finger after a hold is not a tap.
+                guard Date().timeIntervalSince(lastHold) > 0.4, touch != .speeding, touch != .seeking else { return }
                 showsControls.toggle()
                 if showsControls { keepControls() }
             }

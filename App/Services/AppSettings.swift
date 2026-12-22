@@ -19,7 +19,9 @@ final class AppSettings {
     var seekStep: Int { didSet { defaults.set(seekStep, forKey: "seekStep") } }
     var playbackSpeed: Double { didSet { defaults.set(playbackSpeed, forKey: "playbackSpeed") } }
     var subtitlesOn: Bool { didSet { defaults.set(subtitlesOn, forKey: "subtitlesOn") } }
-    var subtitleLanguage: String { didSet { defaults.set(subtitleLanguage, forKey: "subtitleLanguage") } }
+    var subtitleLanguage: String { didSet { defaults.set(subtitleLanguage, forKey: "subtitleLanguage"); if subtitleLanguage != oldValue { subtitleName = nil } } }
+    /// The exact track picked last, for sources with several in one language.
+    var subtitleName: String? { didSet { defaults.set(subtitleName, forKey: "subtitleName") } }
     var subtitleScale: Double { didSet { defaults.set(subtitleScale, forKey: "subtitleScale") } }
     /// Language of the last audio track the viewer picked by hand.
     var audioLanguage: String? { didSet { defaults.set(audioLanguage, forKey: "audioLanguage") } }
@@ -47,6 +49,7 @@ final class AppSettings {
         playbackSpeed = defaults.object(forKey: "playbackSpeed") as? Double ?? 1
         subtitlesOn = flag("subtitlesOn", true)
         subtitleLanguage = defaults.string(forKey: "subtitleLanguage") ?? "en"
+        subtitleName = defaults.string(forKey: "subtitleName")
         subtitleScale = defaults.object(forKey: "subtitleScale") as? Double ?? 1
         audioLanguage = defaults.string(forKey: "audioLanguage")
         landscapePlayer = flag("landscapePlayer", true)

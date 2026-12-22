@@ -111,6 +111,39 @@ final class PlayerTests: XCTestCase {
         XCTAssertLessThan(pixel[0], 6); XCTAssertLessThan(pixel[1], 6); XCTAssertGreaterThan(pixel[2], 249)
     }
 
+    func testSubtitleChoiceIsRemembered() async throws {
+        func track(_ label: String, _ language: String?) -> ExternalSubtitle { ExternalSubtitle(url: Self.base.appendingPathComponent("external.vtt?\(label.count)"), label: label, language: language) }
+        // No language given, and the partial track comes first.
+        let offered = [track("English Signs", nil), track("English Full", nil), track("German", "ger")]
+        serve([candidate("episode.mp4")], subtitles: offered)
+        player.open(item())
+        try await wait("tracks") { player.subtitleOptions.count >= 4 }
+        try await wait("full dialogue first") { player.selectedSubtitle.name == "English Full" }
+        player.selectSubtitle(try XCTUnwrap(player.subtitleOptions.first { $0.name == "English Signs" }))
+        player.close()
+        player.open(item(2))
+        try await wait("the same track") { player.selectedSubtitle.name == "English Signs" }
+        player.selectSubtitle(try XCTUnwrap(player.subtitleOptions.first { $0.name == "German" }))
+        XCTAssertEqual(settings.subtitleLanguage, "de")
+        player.selectSubtitle(.off)
+        player.close()
+        player.open(item(3))
+        try await wait("tracks again") { player.subtitleOptions.count >= 4 && player.phase == .playing }
+        XCTAssertEqual(player.selectedSubtitle, .off, "off stays off")
+    }
+
+    func testHoldDoublesTheSpeed() async throws {
+        settings.playbackSpeed = 1.25
+        serve([candidate("episode.mp4")])
+        player.open(item())
+        try await wait("playback") { player.phase == .playing && player.player.rate == 1.25 }
+        player.setBoost(true)
+        XCTAssertEqual(player.player.rate, 2)
+        player.setBoost(false)
+        XCTAssertEqual(player.player.rate, 1.25)
+        XCTAssertEqual(settings.playbackSpeed, 1.25)
+    }
+
     func testQualityLimitIsApplied() async throws {
         settings.streamQuality = .height(360)
         serve([candidate("master.m3u8")])

@@ -60,6 +60,8 @@ final class PlayerController: NSObject {
     @ObservationIgnored let surface = PlayerSurfaceView()
     @ObservationIgnored let player = AVPlayer()
     @ObservationIgnored let enhancer = PictureEnhancer()
+    @ObservationIgnored let levels = SystemLevels()
+    @ObservationIgnored private var isBoosted = false
     @ObservationIgnored private var captionOutput: AVPlayerItemLegibleOutput?
     @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private var pip: AVPictureInPictureController?
@@ -352,6 +354,13 @@ final class PlayerController: NSObject {
         player.play()
     }
 
+    /// Double speed for as long as a finger is held down. The chosen speed stays.
+    func setBoost(_ isOn: Bool) {
+        guard isOn != isBoosted else { return }
+        isBoosted = isOn
+        if wantsToPlay, player.timeControlStatus != .paused { player.rate = isOn ? 2 : Float(isLive ? 1 : settings.playbackSpeed) }
+    }
+
     func setSpeed(_ speed: Double) {
         settings.playbackSpeed = speed
         player.defaultRate = Float(speed)
@@ -531,7 +540,7 @@ final class PlayerController: NSObject {
                 selectSubtitle(carried, remember: false)
             } else if settings.subtitlesOn, choices.count > 1 {
                 let real = choices.dropFirst()
-                selectSubtitle(real.first { $0.matches(settings.subtitleLanguage) } ?? (externalSubtitles.isEmpty ? .off : real.first!), remember: false)
+                selectSubtitle(SubtitleChoice.best(of: Array(real), name: settings.subtitleName, language: settings.subtitleLanguage) ?? (externalSubtitles.isEmpty ? .off : real.first!), remember: false)
             } else {
                 selectSubtitle(.off, remember: false)
             }
@@ -575,7 +584,11 @@ final class PlayerController: NSObject {
         selectedSubtitle = choice
         if remember {
             settings.subtitlesOn = choice != .off
-            if let language = choice.language { settings.subtitleLanguage = String(language.prefix(2)).lowercased() }
+            if choice != .off {
+                // The language first: changing it clears the name.
+                if let code = choice.languageCode { settings.subtitleLanguage = code }
+                settings.subtitleName = choice.plainName
+            }
         }
         if let textGroup, let playerItem = player.currentItem {
             if case .embedded(let index, _, _) = choice { playerItem.select(textGroup.options[index], in: textGroup) } else { playerItem.select(nil, in: textGroup) }

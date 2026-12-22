@@ -69,7 +69,28 @@ enum SubtitleChoice: Hashable, Identifiable {
         let wanted = wanted.lowercased().prefix(2)
         if let language = language?.lowercased(), language.hasPrefix(wanted) { return true }
         let english = Locale(identifier: "en_US").localizedString(forLanguageCode: String(wanted))?.lowercased()
-        return english.map { name.lowercased().contains($0) } ?? false
+        return english.map { name.lowercased().contains($0) } ?? languageCode.map { $0 == wanted } ?? false
+    }
+
+    /// Two letters where they exist: "eng", "en-US" and "English [Full]" all give "en".
+    var languageCode: String? {
+        if let language, !language.isEmpty, let code = Locale(identifier: language).language.languageCode?.identifier(.alpha2) { return code }
+        let label = name.lowercased(), english = Locale(identifier: "en_US")
+        return ["en", "es", "pt", "fr", "de", "it", "ar", "ru", "pl", "tr", "id", "ja", "hr", "sr", "sl"].first {
+            english.localizedString(forLanguageCode: $0).map { label.contains($0.lowercased()) } ?? false
+        }
+    }
+
+    var plainName: String { name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    /// Tracks with only on-screen text and lyrics.
+    private var isPartial: Bool { ["sign", "song", "forced", "lyric"].contains { plainName.contains($0) } }
+
+    /// The track picked last time, else the same language, full dialogue first.
+    static func best(of choices: [SubtitleChoice], name: String?, language: String) -> SubtitleChoice? {
+        if let name, let same = choices.first(where: { $0.plainName == name }) { return same }
+        let spoken = choices.filter { $0.matches(language) }
+        return spoken.first { !$0.isPartial } ?? spoken.first
     }
 }
 
