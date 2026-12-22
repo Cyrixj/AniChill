@@ -26,6 +26,7 @@ final class AppSettings {
     var landscapePlayer: Bool { didSet { defaults.set(landscapePlayer, forKey: "landscapePlayer") } }
     /// "map", "list", or nil to let the length of the show decide.
     var episodeLayout: String? { didSet { defaults.set(episodeLayout, forKey: "episodeLayout") } }
+    var enhancePicture: Bool { didSet { defaults.set(enhancePicture, forKey: "enhancePicture") } }
     var finishedWelcome: Bool { didSet { defaults.set(finishedWelcome, forKey: "finishedWelcome") } }
 
     init(defaults: UserDefaults = .standard) {
@@ -50,6 +51,7 @@ final class AppSettings {
         audioLanguage = defaults.string(forKey: "audioLanguage")
         landscapePlayer = flag("landscapePlayer", true)
         episodeLayout = defaults.string(forKey: "episodeLayout")
+        enhancePicture = flag("enhancePicture", false)
         finishedWelcome = flag("finishedWelcome", false)
     }
 

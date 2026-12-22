@@ -27,6 +27,7 @@ struct SettingsView: View {
                     toggle("Skip openings automatically", $settings.autoSkipIntro)
                     toggle("Try other sources when one fails", $settings.tryOtherSources)
                     if UIDevice.current.userInterfaceIdiom == .phone { toggle("Turn to landscape when playing", $settings.landscapePlayer) }
+                    if UIDevice.current.userInterfaceIdiom == .phone { toggle("Enhance picture", $settings.enhancePicture) }
                     choice("Skip buttons", selection: $settings.seekStep, options: [5, 10, 15, 30]) { "\($0) seconds" }
                 }
                 panel("Subtitles") {

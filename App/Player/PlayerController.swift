@@ -34,13 +34,19 @@ final class PlayerController: NSObject {
     private(set) var canPictureInPicture = false
     /// Shape of the picture, once known.
     private(set) var videoSize = CGSize.zero
+    /// Captions from inside the stream, drawn by the app while the enhanced
+    /// picture covers the system's own.
+    private(set) var caption: String?
+    private(set) var isEnhancing = false
+    /// Leaves the left half as it came, to judge the difference.
+    var comparesPicture = false { didSet { enhancer.split = comparesPicture ? 0.5 : 0 } }
     /// Counts down once an episode has ended and another follows.
     private(set) var nextCountdown: Int?
     var isPresented = false
     var quality: QualityPreference = .auto
     var subtitleDelay: Double = 0
     var fillsScreen = false {
-        didSet { surface.playerLayer.videoGravity = fillsScreen ? .resizeAspectFill : .resizeAspect }
+        didSet { surface.playerLayer.videoGravity = fillsScreen ? .resizeAspectFill : .resizeAspect; placeEnhancer() }
     }
 
     // Supplied by the app.
@@ -53,6 +59,8 @@ final class PlayerController: NSObject {
 
     @ObservationIgnored let surface = PlayerSurfaceView()
     @ObservationIgnored let player = AVPlayer()
+    @ObservationIgnored let enhancer = PictureEnhancer()
+    @ObservationIgnored private var captionOutput: AVPlayerItemLegibleOutput?
     @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private var pip: AVPictureInPictureController?
     @ObservationIgnored private var observers: [NSKeyValueObservation] = []
@@ -108,8 +116,62 @@ final class PlayerController: NSObject {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.tick(time.seconds) }
         }
+        observers.append(player.observe(\.isExternalPlaybackActive) { [weak self] _, _ in Task { @MainActor in self?.syncEnhancer() } })
+        surface.layer.addSublayer(enhancer.layer)
+        surface.onLayout = { [weak self] in self?.placeEnhancer() }
+        enhancer.onTrouble = { [weak self] trouble in
+            guard let self else { return }
+            stopEnhancing()
+            switch trouble {
+            case .unsupported: show(notice: "This video can't be enhanced")
+            case .tooSlow: show(notice: "Enhance turned off to keep playback smooth")
+            case .tooHot: show(notice: "Enhance turned off to let the phone cool down")
+            }
+        }
         observeInterruptions()
         configureRemoteCommands()
+    }
+
+    // MARK: Enhanced picture
+
+    func setEnhanced(_ isOn: Bool) {
+        settings.enhancePicture = isOn
+        if isOn { startEnhancing() } else { stopEnhancing() }
+    }
+
+    private func startEnhancing() {
+        guard settings.enhancePicture, let playerItem = player.currentItem, !isEnhancing else { return }
+        isEnhancing = true
+        let output = AVPlayerItemLegibleOutput()
+        output.suppressesPlayerRendering = true
+        output.setDelegate(self, queue: .main)
+        playerItem.add(output)
+        captionOutput = output
+        syncEnhancer()
+        placeEnhancer()
+        enhancer.start(playerItem)
+    }
+
+    private func stopEnhancing() {
+        if let captionOutput { player.currentItem?.remove(captionOutput) }
+        captionOutput = nil
+        caption = nil
+        isEnhancing = false
+        comparesPicture = false
+        enhancer.stop()
+    }
+
+    /// The enhanced picture exists only on this screen.
+    private func syncEnhancer() { enhancer.isSuspended = player.isExternalPlaybackActive || isPictureInPictureActive }
+
+    private func placeEnhancer() {
+        let area = surface.bounds
+        guard videoSize.width > 0, videoSize.height > 0, area.width > 0 else { return }
+        let fit = area.width / videoSize.width, other = area.height / videoSize.height
+        let scale = fillsScreen ? max(fit, other) : min(fit, other)
+        let size = CGSize(width: videoSize.width * scale, height: videoSize.height * scale)
+        enhancer.place(CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height),
+                       scale: surface.window?.screen.scale ?? surface.traitCollection.displayScale)
     }
 
     // MARK: Opening
@@ -185,6 +247,7 @@ final class PlayerController: NSObject {
         apply(quality, to: playerItem)
         observe(playerItem)
         player.replaceCurrentItem(with: playerItem)
+        startEnhancing()
         // Playback waits for the start position; see `prepareStart`.
         if let startAt, startAt > 1, !isLive {
             pendingStart = startAt
@@ -208,6 +271,7 @@ final class PlayerController: NSObject {
                     guard let self, self.player.currentItem === item, height > 0 else { return }
                     self.currentHeight = height
                     self.videoSize = size
+                    self.placeEnhancer()
                 }
             }
         ]
@@ -241,6 +305,7 @@ final class PlayerController: NSObject {
         variantHeights = []
         currentHeight = nil
         skip = nil
+        stopEnhancing()
         player.replaceCurrentItem(with: nil)
     }
 
@@ -868,10 +933,18 @@ final class PlayerController: NSObject {
     }
 }
 
+extension PlayerController: AVPlayerItemLegibleOutputPushDelegate {
+    nonisolated func legibleOutput(_ output: AVPlayerItemLegibleOutput, didOutputAttributedStrings strings: [NSAttributedString], nativeSampleBuffers: [Any], forItemTime itemTime: CMTime) {
+        let text = strings.map(\.string).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        MainActor.assumeIsolated { caption = text.isEmpty ? nil : text }
+    }
+}
+
 extension PlayerController: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         MainActor.assumeIsolated {
             isPictureInPictureActive = true
+            syncEnhancer()
             isPresented = false
         }
     }
@@ -879,6 +952,7 @@ extension PlayerController: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         MainActor.assumeIsolated {
             isPictureInPictureActive = false
+            syncEnhancer()
             // Closed with its own ✕, not returned to the app.
             if !isPresented, item != nil { close() }
         }

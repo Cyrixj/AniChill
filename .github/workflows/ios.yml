@@ -43,12 +43,12 @@ jobs:
       - name: Package and check
         run: |
           mkdir Payload && cp -R DerivedData/Build/Products/Release-iphoneos/AniChill.app Payload/
-          zip -qry AniChill-1.4.1-unsigned.ipa Payload
+          zip -qry AniChill-1.5.0-unsigned.ipa Payload
           lipo -archs Payload/AniChill.app/AniChill
           plutil -p Payload/AniChill.app/Info.plist | grep -E "Identifier|MinimumOS|ShortVersion|DTSDKName|BackgroundModes"
-          ls -la Payload/AniChill.app AniChill-1.4.1-unsigned.ipa
+          ls -la Payload/AniChill.app AniChill-1.5.0-unsigned.ipa
       - uses: actions/upload-artifact@v4
-        with: { name: AniChill-unsigned, path: AniChill-1.4.1-unsigned.ipa, compression-level: 0 }
+        with: { name: AniChill-unsigned, path: AniChill-1.5.0-unsigned.ipa, compression-level: 0 }
 
   simulator:
     name: Simulator tests
@@ -86,14 +86,14 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData \
-            -only-testing:AniChillTests -resultBundlePath integration.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured"
+            -only-testing:AniChillTests -resultBundlePath integration.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured|MEASURED"
       - name: Whole-app journeys
         id: journeys
         continue-on-error: true
         run: |
           set -o pipefail
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PHONE" -derivedDataPath DerivedData \
-            -only-testing:AniChillUITests -resultBundlePath journeys.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured"
+            -only-testing:AniChillUITests -resultBundlePath journeys.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured|MEASURED"
       - name: iPad layout
         id: pad
         if: always()
@@ -102,7 +102,7 @@ jobs:
           set -o pipefail
           xcrun simctl shutdown all; xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PAD" -derivedDataPath DerivedData \
-            -only-testing:AniChillUITests/JourneyTests/testAnimePageAndSettings -resultBundlePath pad.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured"
+            -only-testing:AniChillUITests/JourneyTests/testAnimePageAndSettings -resultBundlePath pad.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured|MEASURED"
       - name: Collect screenshots
         if: always()
         run: |

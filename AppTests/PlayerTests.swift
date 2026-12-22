@@ -1,6 +1,7 @@
 import AVFoundation
 import LibraryCore
 import MediaCore
+import Metal
 import SourceEngine
 import XCTest
 @testable import AniChill
@@ -64,6 +65,50 @@ final class PlayerTests: XCTestCase {
         player.pause()
         XCTAssertEqual(player.phase, .paused)
         XCTAssertGreaterThan(try XCTUnwrap(saved.last).position, 20)
+    }
+
+    func testEnhancedPicture() async throws {
+        settings.enhancePicture = true
+        settings.streamQuality = .height(360)
+        // The picture needs a place on screen before it is drawn.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
+        window.addSubview(player.surface)
+        player.surface.frame = window.bounds
+        window.isHidden = false
+        serve([candidate("master.m3u8")])
+        player.open(item())
+        try await wait("enhanced frames") { player.isEnhancing && player.enhancer.framesDrawn > 30 && !player.enhancer.layer.isHidden }
+        print("MEASURED enhance \(player.enhancer.averageCost * 1000) ms at \(player.enhancer.layer.drawableSize)")
+        try await wait("captions from the stream") { player.caption != nil }
+        player.setEnhanced(false)
+        XCTAssertTrue(player.enhancer.layer.isHidden)
+        XCTAssertFalse(player.isEnhancing)
+        let position = player.position
+        try await wait("playback goes on") { player.position > position + 1 }
+    }
+
+    /// Flat colours must come out as they went in; an edge must get steeper.
+    func testFilterKeepsColours() throws {
+        let filter = try XCTUnwrap(PictureFilter())
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 64, 36, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [kCVPixelBufferMetalCompatibilityKey: true, kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
+        let frame = try XCTUnwrap(made)
+        CVBufferSetAttachment(frame, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+        CVPixelBufferLockBaseAddress(frame, [])
+        let light = CVPixelBufferGetBaseAddressOfPlane(frame, 0)!.assumingMemoryBound(to: UInt8.self), color = CVPixelBufferGetBaseAddressOfPlane(frame, 1)!.assumingMemoryBound(to: UInt8.self)
+        // Red in video range, BT.709.
+        for y in 0..<36 { for x in 0..<64 { light[y * CVPixelBufferGetBytesPerRowOfPlane(frame, 0) + x] = 63 } }
+        for y in 0..<18 { for x in 0..<32 { let i = y * CVPixelBufferGetBytesPerRowOfPlane(frame, 1) + x * 2; color[i] = 102; color[i + 1] = 240 } }
+        CVPixelBufferUnlockBaseAddress(frame, [])
+        let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 128, height: 72, mipmapped: false)
+        description.usage = [.renderTarget, .shaderRead]
+        let target = try XCTUnwrap(filter.device.makeTexture(descriptor: description)), buffer = try XCTUnwrap(filter.queue.makeCommandBuffer())
+        XCTAssertTrue(filter.draw(frame, into: target, split: 0, buffer: buffer))
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        var pixel = [UInt8](repeating: 0, count: 4)
+        target.getBytes(&pixel, bytesPerRow: 512, from: MTLRegionMake2D(64, 36, 1, 1), mipmapLevel: 0)
+        XCTAssertLessThan(pixel[0], 6); XCTAssertLessThan(pixel[1], 6); XCTAssertGreaterThan(pixel[2], 249)
     }
 
     func testQualityLimitIsApplied() async throws {

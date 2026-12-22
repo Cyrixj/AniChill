@@ -52,6 +52,7 @@ struct PlayerScreen: View {
             // Measured inside ignoresSafeArea, so the size includes the edges.
             Color.black.onGeometryChange(for: CGSize.self) { $0.size } action: { screen = $0; findCutout() }.ignoresSafeArea()
             PlayerSurface(view: player.surface).ignoresSafeArea()
+            if player.comparesPicture, player.isEnhancing { compareLabels }
             subtitles
             touchLayer
             if case .failed(let reason) = player.phase { failure(reason) } else {
@@ -190,8 +191,16 @@ struct PlayerScreen: View {
             .accessibilityHidden(true)
     }
 
+    private var compareLabels: some View {
+        HStack {
+            Text("Original").frame(maxWidth: .infinity, alignment: .trailing)
+            Text("Enhanced").frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.footnote.weight(.bold)).shadow(color: .black, radius: 4).padding(.top, 18).frame(maxHeight: .infinity, alignment: .top).ignoresSafeArea().allowsHitTesting(false)
+    }
+
     @ViewBuilder private var subtitles: some View {
-        if let text = player.subtitleText {
+        if let text = player.subtitleText ?? player.caption {
             GeometryReader { proxy in
                 Text(text).font(.system(size: max(15, min(proxy.size.width, proxy.size.height * 1.6) * 0.032) * settings.subtitleScale, weight: .semibold))
                     .multilineTextAlignment(.center).shadow(color: .black, radius: 1).shadow(color: .black.opacity(0.9), radius: 4)
@@ -324,6 +333,7 @@ struct PlayerScreen: View {
     private var choices: some View {
         HStack(spacing: 24) {
             choice(player.qualityLabel) { open(.quality) }.accessibilityIdentifier("player-quality")
+            choice("More") { open(.more) }.accessibilityIdentifier("player-more")
             choice("Audio and subtitles") { open(.tracks) }.accessibilityIdentifier("player-tracks")
             if !player.isLive, player.item?.title.format != "MOVIE" { choice("Episodes") { open(.episodes) }.accessibilityIdentifier("player-episodes") }
             if !player.isOffline, !player.isLive, sources.enabled.count > 1 { choice("Source") { open(.source) } }
@@ -616,6 +626,10 @@ private struct PlayerPanel: View {
     }
 
     @ViewBuilder private var more: some View {
+        option("Enhance picture", detail: "Sharper lines. Best below 1080p", isOn: player.isEnhancing) { player.setEnhanced(!player.isEnhancing) }.accessibilityIdentifier("player-enhance")
+        if player.isEnhancing {
+            option("Compare", detail: "Left half original, right half enhanced", isOn: player.comparesPicture) { player.comparesPicture.toggle(); close() }.accessibilityIdentifier("player-compare")
+        }
         option("Quality", detail: player.qualityLabel, isOn: false) { open(.quality) }.accessibilityIdentifier("player-quality")
         if !player.isOffline, !player.isLive, sources.enabled.count > 1 { option("Source", detail: player.item?.sourceName, isOn: false) { open(.source) } }
         if !player.isLive {

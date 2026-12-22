@@ -52,6 +52,10 @@ Version 1.4.0. Shows with more than 50 episodes open as a map of numbered square
 
 Version 1.4.1 raises the timeline above the system's swipe area after the owner reported a conflict on his iPhone. Holding the picture for 0.3 seconds and sliding left or right moves through the episode; the jump happens on release.
 
+## Enhanced picture
+
+Version 1.5.0 adds an optional filter (`PictureEnhancer`): sharpen, enlarge along edges, firm up lines, in Metal on every frame, off by default. It is adapted from AMD FSR 1 (see `THIRD_PARTY.md`). The normal player layer keeps running underneath, so picture in picture and AirPlay show the normal picture. HDR and copy-protected video are left alone. It turns itself off when the phone gets hot or a frame costs over 30 ms. Speed, heat and battery use are not measured on a real phone yet.
+
 ## Known limits
 
 - AniList was removed completely, sign-in and catalogue. Kitsu replaces it. Kitsu lists the next broadcast for only a few shows, so the schedule is short; it has no list of recently aired episodes and no recommendations, so "More like this" is based on shared genres.
