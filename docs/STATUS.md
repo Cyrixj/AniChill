@@ -54,7 +54,7 @@ Version 1.4.1 raises the timeline above the system's swipe area after the owner 
 
 ## Enhanced picture
 
-Version 1.5.0 adds an optional filter (`PictureEnhancer`): sharpen, enlarge along edges, firm up lines, in Metal on every frame, off by default. It is adapted from AMD FSR 1 (see `THIRD_PARTY.md`). The normal player layer keeps running underneath, so picture in picture and AirPlay show the normal picture. HDR and copy-protected video are left alone. It turns itself off when the phone gets hot or a frame costs over 30 ms. Speed, heat and battery use are not measured on a real phone yet.
+Version 1.5.0 adds an optional filter (`PictureEnhancer`): clean, sharpen, enlarge along edges, firm up lines, in Metal on every frame, off by default. It is adapted from AMD FSR 1 (see `THIRD_PARTY.md`). The normal player layer keeps running underneath, so picture in picture and AirPlay show the normal picture. HDR and copy-protected video are left alone. It turns itself off when the phone gets hot or a frame costs over 30 ms. Speed, heat and battery use are not measured on a real phone yet.
 
 ## Known limits
 

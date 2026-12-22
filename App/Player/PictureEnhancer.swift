@@ -3,7 +3,7 @@ import Metal
 import QuartzCore
 import UIKit
 
-/// The filter itself: sharpens the frame at its own size, enlarges it along
+/// The filter itself: cleans up compression specks, sharpens the frame at its own size, enlarges it along
 /// its edges, then firms up the lines. Light enough to run on every frame.
 ///
 /// The enlarging and sharpening steps follow AMD FidelityFX Super Resolution 1.0,
@@ -12,9 +12,9 @@ import UIKit
 final class PictureFilter {
     let device: MTLDevice
     let queue: MTLCommandQueue
-    private let convert, sharpen, enlarge, finish: MTLRenderPipelineState
+    private let convert, clean, sharpen, enlarge, finish: MTLRenderPipelineState
     private var cache: CVMetalTextureCache?
-    private var plain, crisp, large: MTLTexture?
+    private var plain, tidy, crisp, large: MTLTexture?
 
     /// Must match `Settings` in the shader source.
     private struct Values {
@@ -35,11 +35,11 @@ final class PictureFilter {
             description.colorAttachments[0].pixelFormat = format
             return try? device.makeRenderPipelineState(descriptor: description)
         }
-        guard let convert = pipeline("convert", .rgba8Unorm), let sharpen = pipeline("sharpen", .rgba8Unorm),
+        guard let convert = pipeline("convert", .rgba8Unorm), let clean = pipeline("clean", .rgba8Unorm), let sharpen = pipeline("sharpen", .rgba8Unorm),
               let enlarge = pipeline("enlarge", .rgba8Unorm), let finish = pipeline("finish", .bgra8Unorm) else { return nil }
         self.device = device
         self.queue = queue
-        (self.convert, self.sharpen, self.enlarge, self.finish) = (convert, sharpen, enlarge, finish)
+        (self.convert, self.clean, self.sharpen, self.enlarge, self.finish) = (convert, clean, sharpen, enlarge, finish)
         CVMetalTextureCacheCreate(nil, nil, device, nil, &cache)
         if cache == nil { return nil }
     }
@@ -48,7 +48,7 @@ final class PictureFilter {
     func draw(_ frame: CVPixelBuffer, into target: MTLTexture, split: Float, buffer: MTLCommandBuffer) -> Bool {
         let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame)
         guard let light = texture(frame, 0, .r8Unorm), let color = texture(frame, 1, .rg8Unorm),
-              let plain = reuse(&plain, width, height), let crisp = reuse(&crisp, width, height), let large = reuse(&large, target.width, target.height),
+              let plain = reuse(&plain, width, height), let tidy = reuse(&tidy, width, height), let crisp = reuse(&crisp, width, height), let large = reuse(&large, target.width, target.height),
               let lightTexture = CVMetalTextureGetTexture(light), let colorTexture = CVMetalTextureGetTexture(color) else { return false }
         var values = Self.values(for: frame, split: split)
         func pass(_ pipeline: MTLRenderPipelineState, _ inputs: [MTLTexture], _ output: MTLTexture) {
@@ -64,7 +64,8 @@ final class PictureFilter {
             encoder.endEncoding()
         }
         pass(convert, [lightTexture, colorTexture], plain)
-        pass(sharpen, [plain], crisp)
+        pass(clean, [plain], tidy)
+        pass(sharpen, [tidy], crisp)
         pass(enlarge, [crisp], large)
         pass(finish, [large, plain], target)
         // The frame has to stay alive until the GPU is done with it.
@@ -127,6 +128,19 @@ final class PictureFilter {
         return float4(saturate(float3(dot(s.toRed, v), dot(s.toGreen, v), dot(s.toBlue, v))), 1);
     }
 
+    // Evens out small differences and leaves real edges alone, so the
+    // sharpening after it doesn't bring out compression specks.
+    fragment float4 clean(Point in [[stage_in]], texture2d<float> image [[texture(0)]]) {
+        int2 p = int2(in.position.xy);
+        float3 middle = at(image, p), sum = float3(0); float weight = 0;
+        for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+            float3 near = at(image, p + int2(x, y)), change = near - middle;
+            float w = exp(-float(x * x + y * y) / 4.5 - dot(change, change) / 0.01125);
+            sum += near * w; weight += w;
+        }
+        return float4(sum / weight, 1);
+    }
+
     static float max3(float3 v) { return max(v.r, max(v.g, v.b)); }
 
     // Sharpens as far as the neighbours allow, so nothing rings or clips, and
@@ -146,7 +160,7 @@ final class PictureFilter {
     }
 
     fragment float4 sharpen(Point in [[stage_in]], texture2d<float> image [[texture(0)]]) {
-        return float4(firm(image, int2(in.position.xy), 0.8), 1);
+        return float4(firm(image, int2(in.position.xy), 0.65), 1);
     }
 
     static void look(thread float2 &direction, thread float &length, float w, float a, float b, float c, float d, float e) {
