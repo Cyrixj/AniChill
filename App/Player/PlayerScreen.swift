@@ -101,7 +101,8 @@ struct PlayerScreen: View {
         }
         .onDisappear {
             player.setBoost(false)
-            player.levels.detach() AppDelegate.rotate(landscape: false) }
+            player.levels.detach()
+            AppDelegate.rotate(landscape: false) }
         .onChange(of: player.phase) { _, phase in if phase == .playing { keepControls() } else { hideTask?.cancel(); showsControls = true } }
         .accessibilityAction(.magicTap) { player.togglePlay() }
     }
