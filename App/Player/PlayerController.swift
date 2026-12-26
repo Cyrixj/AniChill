@@ -39,7 +39,15 @@ final class PlayerController: NSObject {
     private(set) var caption: String?
     private(set) var isEnhancing = false
     /// Leaves the left half as it came, to judge the difference.
-    var comparesPicture = false { didSet { enhancer.split = comparesPicture ? 0.5 : 0 } }
+    var comparesPicture = false {
+        didSet {
+            guard comparesPicture != oldValue else { return }
+            compareSplit = 0.5
+            enhancer.split = comparesPicture ? 0.5 : 0
+        }
+    }
+    /// Where the line between before and after stands, from 0 to 1.
+    var compareSplit = 0.5 { didSet { if comparesPicture { enhancer.split = Float(compareSplit) } } }
     /// Counts down once an episode has ended and another follows.
     private(set) var nextCountdown: Int?
     var isPresented = false
@@ -358,7 +366,9 @@ final class PlayerController: NSObject {
     func setBoost(_ isOn: Bool) {
         guard isOn != isBoosted else { return }
         isBoosted = isOn
-        if wantsToPlay, player.timeControlStatus != .paused { player.rate = isOn ? 2 : Float(isLive ? 1 : settings.playbackSpeed) }
+        guard wantsToPlay, player.timeControlStatus != .paused else { return }
+        // Setting the rate alone lets iOS wait until it has buffered more.
+        player.playImmediately(atRate: isOn ? 2 : Float(isLive ? 1 : settings.playbackSpeed))
     }
 
     func setSpeed(_ speed: Double) {

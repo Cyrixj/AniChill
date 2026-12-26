@@ -93,7 +93,7 @@ final class JourneyTests: XCTestCase {
         if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
         XCTAssertGreaterThan(seconds(app.staticTexts["player-time"].label), 25, "sliding moves forward")
         let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6))
-        right.press(forDuration: 1.5)
+        right.press(forDuration: 0.4)
         XCTAssertTrue(app.descendants(matching: .any)["boost-badge"].firstMatch.exists, "double speed while holding the right side")
         shot("07c-double-speed")
         sleep(6)
@@ -113,8 +113,15 @@ final class JourneyTests: XCTestCase {
         app.buttons["player-compare"].tap()
         sleep(4)
         shot("08e-compare")
-        app.buttons["player-more"].tap()
-        app.buttons["player-compare"].tap()
+        let handle = app.descendants(matching: .any)["compare-handle"].firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        let before = handle.frame.midX
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.45)))
+        sleep(1)
+        XCTAssertLessThan(handle.frame.midX, before - 100, "the line follows the finger")
+        shot("08e2-compare-moved")
+        app.buttons["compare-done"].tap()
+        XCTAssertTrue(handle.waitForNonExistence(timeout: 5))
         sleep(2)
         shot("08f-enhanced")
         app.buttons["player-more"].tap()

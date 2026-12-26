@@ -20,11 +20,13 @@ struct PlayerScreen: View {
 
     /// Up and down sets brightness on the left and volume on the right. Holding
     /// the right side doubles the speed; holding and sliding looks for a place.
-    private enum Touch: Equatable { case waiting, ignored, level(SystemLevels.Kind), speeding, seeking }
+    private enum Touch: Equatable { case waiting, ignored, level(SystemLevels.Kind), speeding, seeking, comparing }
     @GestureState private var finger: DragGesture.Value?
     @State private var touch: Touch?
     @State private var holdTimer: Task<Void, Never>?
     @State private var lastHold = Date.distantPast
+    @State private var touchStart = Date.distantPast
+    @State private var splitStart: CGFloat = 0
     @State private var levelStart: (value: Double, offset: CGFloat)?
     @State private var seekOffset: CGFloat = 0
     @State private var hold: (from: Double, to: Double)?
@@ -60,7 +62,6 @@ struct PlayerScreen: View {
             // Measured inside ignoresSafeArea, so the size includes the edges.
             Color.black.onGeometryChange(for: CGSize.self) { $0.size } action: { screen = $0; findCutout() }.ignoresSafeArea()
             PlayerSurface(view: player.surface).ignoresSafeArea()
-            if player.comparesPicture, player.isEnhancing { compareLabels }
             subtitles
             touchLayer
             if case .failed(let reason) = player.phase { failure(reason) } else {
@@ -68,6 +69,7 @@ struct PlayerScreen: View {
                 if showsControls, !isLocked, panel == nil { if usesBars { barControls.transition(.opacity) } else { controls.transition(.opacity) } }
                 if isLocked, showsControls { unlock }
             }
+            if isComparing, panel == nil { compareHandle; if !isLocked { compareDone } }
             if !isLocked, panel == nil { corner }
             if let panel { sidePanel(panel) }
             if let hold { holdReadout(hold.from, hold.to).transition(.opacity) }
@@ -146,21 +148,29 @@ struct PlayerScreen: View {
         case nil:
             guard !isLocked, panel == nil else { touch = .ignored; return }
             touch = .waiting
+            touchStart = Date()
             holdTimer?.cancel()
+            // While comparing, a resting finger is about to move the line.
+            guard !isComparing else { return }
+            // Double speed starts almost at once; a slow tap is sorted out on release.
+            let wait: UInt64 = onRight && player.phase == .playing ? 150 : 300
             holdTimer = Task {
-                try? await Task.sleep(nanoseconds: 300_000_000)
+                try? await Task.sleep(nanoseconds: wait * 1_000_000)
                 guard !Task.isCancelled, touch == .waiting else { return }
                 held(onRight: onRight)
             }
         case .waiting:
             guard max(abs(across), abs(up)) > 12 else { return }
             holdTimer?.cancel()
+            if isComparing, abs(across) >= abs(up) {
+                touch = .comparing
+                splitStart = splitX - across
+                return
+            }
             // Swipes that start at the top or bottom edge belong to the system.
             let isInside = value.startLocation.y > 44 && value.startLocation.y < screen.height - 44
             guard abs(up) > abs(across) * 1.2, isInside else { touch = .ignored; return }
-            let kind: SystemLevels.Kind = onRight ? .volume : .brightness
-            touch = .level(kind)
-            levelStart = (player.levels.value(kind), up)
+            beginLevel(onRight ? .volume : .brightness, up)
         case .level(let kind):
             guard let levelStart else { return }
             let new = min(1, max(0, levelStart.value + (up - levelStart.offset) / max(1, screen.height * 0.7)))
@@ -172,7 +182,13 @@ struct PlayerScreen: View {
                 player.setBoost(false)
                 seekOffset = across
                 beginSeeking()
+            } else if abs(up) > 24, Date().timeIntervalSince(touchStart) < 0.7 {
+                // A volume swipe that started with a short rest.
+                player.setBoost(false)
+                showsBoost = false
+                beginLevel(.volume, up)
             }
+        case .comparing: moveSplit(to: splitStart + across)
         case .seeking:
             guard let from = hold?.from else { return }
             // Across the whole screen is a quarter of the episode, so small moves stay exact.
@@ -182,13 +198,18 @@ struct PlayerScreen: View {
         }
     }
 
+    private func beginLevel(_ kind: SystemLevels.Kind, _ up: CGFloat) {
+        touch = .level(kind)
+        levelStart = (player.levels.value(kind), up)
+    }
+
     private func held(onRight: Bool) {
         guard !player.isLive else { touch = .ignored; return }
         // A tap would otherwise still count when the finger lifts.
         if onRight, player.phase == .playing {
             touch = .speeding
             player.setBoost(true)
-            withAnimation(.easeOut(duration: 0.15)) { showsBoost = true }
+            withAnimation(.easeOut(duration: 0.08)) { showsBoost = true }
         } else if player.duration > 0 {
             seekOffset = 0
             beginSeeking()
@@ -211,7 +232,8 @@ struct PlayerScreen: View {
         let was = touch
         touch = nil
         levelStart = nil
-        if was == .speeding || was == .seeking { lastHold = Date() }
+        // Shorter than this was a slow tap, which still counts as one.
+        if was == .seeking || (was == .speeding && Date().timeIntervalSince(touchStart) > 0.35) { lastHold = Date() }
         if was == .speeding { player.setBoost(false) }
         if was == .seeking, let hold, abs(hold.to - hold.from) >= 1 { player.seek(to: hold.to) }
         clearReadouts()
@@ -286,19 +308,52 @@ struct PlayerScreen: View {
             .onTapGesture {
                 if panel != nil { closePanel(); return }
                 // Lifting the finger after a hold is not a tap.
-                guard Date().timeIntervalSince(lastHold) > 0.4, touch != .speeding, touch != .seeking else { return }
+                guard Date().timeIntervalSince(lastHold) > 0.4, touch != .seeking else { return }
                 showsControls.toggle()
                 if showsControls { keepControls() }
             }
             .accessibilityHidden(true)
     }
 
-    private var compareLabels: some View {
-        HStack {
-            Text("Original").frame(maxWidth: .infinity, alignment: .trailing)
-            Text("Enhanced").frame(maxWidth: .infinity, alignment: .leading)
+    // MARK: Before and after
+
+    private var isComparing: Bool { player.comparesPicture && player.isEnhancing }
+
+    /// Where the picture sits on the display.
+    private var picture: CGRect {
+        let size = player.videoSize
+        guard size.width > 0, size.height > 0 else { return CGRect(origin: .zero, size: screen) }
+        let wide = screen.width / size.width, tall = screen.height / size.height, scale = player.fillsScreen ? max(wide, tall) : min(wide, tall)
+        return CGRect(x: (screen.width - size.width * scale) / 2, y: (screen.height - size.height * scale) / 2, width: size.width * scale, height: size.height * scale)
+    }
+
+    /// Moves the line, but never past the part of the picture that shows.
+    private func moveSplit(to x: CGFloat) {
+        let left = max(0, picture.minX) + 16, right = min(screen.width, picture.maxX) - 16
+        player.compareSplit = Double((min(right, max(left, x)) - picture.minX) / max(1, picture.width))
+    }
+
+    private var splitX: CGFloat { picture.minX + picture.width * player.compareSplit }
+
+    private var compareHandle: some View {
+        HStack(spacing: 8) {
+            Text("Original").frame(width: 76, alignment: .trailing)
+            Image(systemName: "chevron.left.chevron.right").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.ink).frame(width: 44, height: 44).background(.white, in: Circle())
+            Text("Enhanced").frame(width: 76, alignment: .leading)
         }
-        .font(.footnote.weight(.bold)).shadow(color: .black, radius: 4).padding(.top, 18).frame(maxHeight: .infinity, alignment: .top).ignoresSafeArea().allowsHitTesting(false)
+        .font(.footnote.weight(.bold)).shadow(color: .black.opacity(0.8), radius: 4)
+        .accessibilityElement(children: .ignore).accessibilityLabel("Before and after").accessibilityValue("\(Int(player.compareSplit * 100))% original")
+        .accessibilityAdjustableAction { moveSplit(to: splitX + picture.width * ($0 == .increment ? 0.1 : -0.1)) }
+        .accessibilityIdentifier("compare-handle")
+        .position(x: splitX, y: picture.minY + picture.height * 0.66)
+        .allowsHitTesting(false).ignoresSafeArea()
+    }
+
+    private var compareDone: some View {
+        Button("Done") { withAnimation { player.comparesPicture = false } }
+            .font(.subheadline.weight(.bold)).foregroundStyle(Theme.ink).padding(.horizontal, 20).frame(height: 44).background(.white, in: Capsule())
+            .buttonStyle(PressStyle()).accessibilityIdentifier("compare-done")
+            .position(x: min(screen.width, picture.maxX) - 58, y: max(picture.minY + 38, usesBars ? 0 : 130)).ignoresSafeArea()
     }
 
     @ViewBuilder private var subtitles: some View {
@@ -730,7 +785,7 @@ private struct PlayerPanel: View {
     @ViewBuilder private var more: some View {
         option("Enhance picture", detail: "Sharper lines. Best below 1080p", isOn: player.isEnhancing) { player.setEnhanced(!player.isEnhancing) }.accessibilityIdentifier("player-enhance")
         if player.isEnhancing {
-            option("Compare", detail: "Left half original, right half enhanced", isOn: player.comparesPicture) { player.comparesPicture.toggle(); close() }.accessibilityIdentifier("player-compare")
+            option("Compare", detail: "Slide to see before and after", isOn: player.comparesPicture) { player.comparesPicture.toggle(); close() }.accessibilityIdentifier("player-compare")
         }
         option("Quality", detail: player.qualityLabel, isOn: false) { open(.quality) }.accessibilityIdentifier("player-quality")
         if !player.isOffline, !player.isLive, sources.enabled.count > 1 { option("Source", detail: player.item?.sourceName, isOn: false) { open(.source) } }

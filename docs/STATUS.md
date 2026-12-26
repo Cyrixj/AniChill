@@ -60,6 +60,8 @@ Version 1.5.0 adds an optional filter (`PictureEnhancer`): clean, sharpen, enlar
 
 Version 1.6.0. On the picture: swipe up or down on the right for volume and on the left for brightness, hold the right side for double speed, hold and slide for another place in the episode. The simulator has no system volume, so only the gesture and its display are tested there. Subtitles are remembered by track name, then by language with full dialogue first; sources without a language tag are read from the track's name.
 
+Version 1.7.0. The owner found double speed slow to start on his iPhone. It now begins after 0.15 seconds instead of 0.3 and no longer waits for more buffer; not confirmed on his phone yet. Comparing the enhanced picture has a line that follows a sideways slide, playing or paused.
+
 ## Known limits
 
 - AniList was removed completely, sign-in and catalogue. Kitsu replaces it. Kitsu lists the next broadcast for only a few shows, so the schedule is short; it has no list of recently aired episodes and no recommendations, so "More like this" is based on shared genres.

@@ -232,7 +232,7 @@ final class PictureEnhancer: NSObject {
 
     let layer = CAMetalLayer()
     var onTrouble: ((Trouble) -> Void)?
-    /// 0 shows only the enhanced picture; 0.5 leaves the left half untouched.
+    /// 0 shows only the enhanced picture; otherwise the share on the left that stays untouched.
     var split: Float = 0 { didSet { redraw() } }
     /// Off while the picture is shown somewhere else.
     var isSuspended = false { didSet { if isSuspended { hide() } else { redraw() } } }
@@ -245,6 +245,8 @@ final class PictureEnhancer: NSObject {
     private var link: CADisplayLink?
     private var lastFrame: CVPixelBuffer?
     private var inFlight = 0
+    /// A change came while the GPU was busy; paused video has no next frame to show it.
+    private var isStale = false
 
     override init() {
         super.init()
@@ -312,7 +314,10 @@ final class PictureEnhancer: NSObject {
         if framesDrawn % 240 == 0 { checkLoad() }
     }
 
-    private func redraw() { if let lastFrame, !isSuspended { draw(lastFrame) } }
+    private func redraw() {
+        guard let lastFrame, !isSuspended else { return }
+        if inFlight < 2 { draw(lastFrame) } else { isStale = true }
+    }
 
     private func draw(_ frame: CVPixelBuffer) {
         guard let filter, inFlight < 2, layer.drawableSize.width > 1, let drawable = layer.nextDrawable(), let buffer = filter.queue.makeCommandBuffer(),
@@ -332,6 +337,7 @@ final class PictureEnhancer: NSObject {
         framesDrawn += 1
         averageCost = averageCost == 0 ? cost : averageCost * 0.95 + cost * 0.05
         layer.isHidden = false
+        if isStale { isStale = false; redraw() }
     }
 
     private func hide() { layer.isHidden = true }

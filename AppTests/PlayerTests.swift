@@ -137,8 +137,14 @@ final class PlayerTests: XCTestCase {
         serve([candidate("episode.mp4")])
         player.open(item())
         try await wait("playback") { player.phase == .playing && player.player.rate == 1.25 }
+        // What counts is when the picture itself runs faster.
+        let clock = try XCTUnwrap(player.player.currentItem?.timebase), started = Date()
         player.setBoost(true)
         XCTAssertEqual(player.player.rate, 2)
+        while CMTimebaseGetRate(clock) != 2, Date().timeIntervalSince(started) < 3 { try await Task.sleep(nanoseconds: 4_000_000) }
+        print("MEASURED double speed after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+        XCTAssertEqual(CMTimebaseGetRate(clock), 2)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
         player.setBoost(false)
         XCTAssertEqual(player.player.rate, 1.25)
         XCTAssertEqual(settings.playbackSpeed, 1.25)
