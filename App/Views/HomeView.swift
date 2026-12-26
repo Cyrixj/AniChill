@@ -32,6 +32,16 @@ struct HomeView: View {
     private var tint: Color { PosterColors.shared.tint(current?.poster) }
 
     var body: some View {
+        Group { if Theme.isCinema { cinemaPage } else { page } }
+            .foregroundStyle(Theme.text)
+            .toolbar(.hidden, for: .navigationBar)
+            .task { if feed == nil { await load(force: false) } }
+            .task(id: model.libraryVersion) { await loadLibrary() }
+            .task(id: current?.poster) { await PosterColors.shared.learn(current?.poster) }
+            .sensoryFeedback(.selection, trigger: front)
+    }
+
+    private var page: some View {
         GeometryReader { page in
             let height = min(480, page.size.height * 0.505), width = height / 1.5
             ScrollView {
@@ -42,18 +52,12 @@ struct HomeView: View {
                             CoverDeck(titles: covers, front: $front, cover: CGSize(width: width, height: height)).id(deck)
                             details(current)
                         } else if problem == nil {
-                            Shimmer().frame(width: width, height: height).clipShape(RoundedRectangle(cornerRadius: 32)).accessibilityLabel("Loading")
+                            Shimmer().frame(width: width, height: height).clipShape(Theme.box(32)).accessibilityLabel("Loading")
                         }
                         if let problem { InlineProblem(message: problem) { Task { await load(force: true) } }.padding(.horizontal, Theme.gutter) }
                         if model.isReady, sources.modules.isEmpty { addSourceCard } else { continueRow(page.size.width) }
                     }
-                    if feed != nil {
-                        if aired.count > 2 { airedShelf }
-                        if let suggestions { PosterShelf(name: suggestions.reason, titles: suggestions.titles) }
-                        PosterShelf(name: "Coming soon", titles: feed?.upcoming ?? [], route: .browse(name: "Coming soon", BrowseFilter(status: "NOT_YET_RELEASED", sort: .popular)))
-                        genres
-                        PosterShelf(name: "Trending on Kitsu", titles: feed?.trending ?? [])
-                    } else if problem == nil { ShelfSkeleton() }
+                    shelves
                 }
                 .padding(.bottom, 40)
             }
@@ -62,12 +66,134 @@ struct HomeView: View {
         }
         .background { Ambient(poster: current?.poster) }
         .overlay { StatusShade() }
-        .foregroundStyle(Theme.text)
-        .toolbar(.hidden, for: .navigationBar)
-        .task { if feed == nil { await load(force: false) } }
-        .task(id: model.libraryVersion) { await loadLibrary() }
-        .task(id: current?.poster) { await PosterColors.shared.learn(current?.poster) }
-        .sensoryFeedback(.selection, trigger: front)
+    }
+
+    @ViewBuilder private var shelves: some View {
+        if feed != nil {
+            if aired.count > 2 { airedShelf }
+            if let suggestions { PosterShelf(name: suggestions.reason, titles: suggestions.titles) }
+            PosterShelf(name: "Coming soon", titles: feed?.upcoming ?? [], route: .browse(name: "Coming soon", BrowseFilter(status: "NOT_YET_RELEASED", sort: .popular)))
+            genres
+            PosterShelf(name: "Trending on Kitsu", titles: feed?.trending ?? [])
+        } else if problem == nil { ShelfSkeleton() }
+    }
+
+    // MARK: Cinema
+
+    /// One picture across the top, the show's name over it, and what else is
+    /// waiting as plain rows underneath.
+    private var cinemaPage: some View {
+        GeometryReader { page in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 34) {
+                    if let title = entries.first?.title ?? current { hero(title, entries.first, page.size) }
+                    else if problem == nil { Shimmer().frame(height: page.size.height * 0.7).accessibilityLabel("Loading") }
+                    if let problem { InlineProblem(message: problem) { Task { await load(force: true) } }.padding(.horizontal, Theme.gutter) }
+                    if model.isReady, sources.modules.isEmpty { addSourceCard }
+                    rows
+                    if let feed {
+                        PosterShelf(name: "This season", titles: feed.season)
+                        PosterShelf(name: "Popular", titles: feed.popular)
+                        PosterShelf(name: "Top rated", titles: feed.topRated)
+                    }
+                    shelves
+                }
+                .padding(.bottom, 40)
+            }
+            .ignoresSafeArea(edges: .top).scrollIndicators(.hidden)
+            .refreshable { await load(force: true) }
+        }
+        .background(Color.black.ignoresSafeArea())
+        .overlay { StatusShade() }
+        .overlay(alignment: .topTrailing) {
+            Button { model.open(.downloads) } label: {
+                Image(systemName: downloads.active.contains { $0.state.isActive } ? "arrow.down.circle.fill" : "arrow.down.to.line").font(.system(size: 19, weight: .medium))
+                    .shadow(color: .black.opacity(0.7), radius: 5).frame(width: 48, height: 48).contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle()).padding(.trailing, 10).accessibilityLabel("Downloads")
+        }
+    }
+
+    private func hero(_ title: Title, _ entry: ContinueEntry?, _ page: CGSize) -> some View {
+        let isWide = page.width > 700
+        return VStack(alignment: .leading, spacing: 0) {
+            Artwork(address: isWide ? title.banner ?? title.poster : title.poster ?? title.banner)
+                .frame(width: page.width, height: page.height * (isWide ? 0.56 : 0.68))
+                .overlay { LinearGradient(colors: [.black.opacity(0.4), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.25)) }
+                .mask { LinearGradient(stops: [.init(color: .black, location: 0.42), .init(color: .black.opacity(0.35), location: 0.78), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+            VStack(alignment: .leading, spacing: 16) {
+                CinemaTitle(name: title.name)
+                Text(line(title, entry)).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2)
+                HStack(spacing: 12) {
+                    Button { if let entry { resume(entry) } else { watch(title) } } label: {
+                        HStack(spacing: 10) {
+                            if opening == title.key { ProgressView().tint(Theme.onTint) } else { Image(systemName: "play.fill").font(.subheadline) }
+                            Text(entry.map(continueLabel) ?? "Watch")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(MainButtonStyle(tint: Theme.accent)).disabled(opening != nil)
+                    .accessibilityLabel(entry.map { "Continue \(title.name), \($0.detail)" } ?? "Watch")
+                    RoundIconButton(symbol: "list.bullet", label: "View details") { model.open(.title(title)) }
+                }
+                .frame(maxWidth: 520)
+            }
+            .padding(.horizontal, 22).padding(.top, -page.height * 0.2)
+        }
+        .task(id: entry?.nextEpisode) { if let entry { await model.guide.load(entry.title, [entry.nextEpisode]) } }
+    }
+
+    private func line(_ title: Title, _ entry: ContinueEntry?) -> String {
+        guard let entry, title.format != "MOVIE" else {
+            return [title.genres.first ?? title.formatLabel, title.year.map(String.init), title.score.map { "rated \($0)%" }].compactMap { $0 }.joined(separator: ", ")
+        }
+        return ["Episode \(entry.nextEpisode.formatted())", EpisodeInfo.realName(model.guide.info(title, entry.nextEpisode)?.name)].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    private func continueLabel(_ entry: ContinueEntry) -> String {
+        guard !entry.progress.watched, entry.progress.duration > 0 else { return "Watch episode \(entry.nextEpisode.formatted())" }
+        return "Continue, \(max(1, Int((entry.progress.duration - entry.progress.position) / 60))) min left"
+    }
+
+    /// The other shows being watched, or a few of the season's before there are any.
+    @ViewBuilder private var rows: some View {
+        let waiting = Array(entries.dropFirst().prefix(6)), fresh = entries.isEmpty ? Array(covers.dropFirst().prefix(3)) : []
+        if !waiting.isEmpty || !fresh.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(waiting) { entry in
+                    let isMovie = entry.title.format == "MOVIE", watched = entry.progress.watched
+                    row(entry.title, model.guide.info(entry.title, entry.nextEpisode)?.image, isMovie ? "Movie" : "Episode \(entry.nextEpisode.formatted())",
+                        watched ? "Next" : "\(max(1, Int((entry.progress.duration - entry.progress.position) / 60))) min left") { resume(entry) }
+                        .accessibilityLabel("Continue \(entry.title.name), \(entry.detail)")
+                        .contextMenu {
+                            Button("Open show page", systemImage: "info.circle") { model.open(.title(entry.title)) }
+                            Button("Remove from this row", systemImage: "xmark") { hide(entry) }
+                        }
+                        .task(id: entry.nextEpisode) { await model.guide.load(entry.title, [entry.nextEpisode]) }
+                }
+                ForEach(fresh) { title in
+                    row(title, nil, line(title, nil), "") { model.open(.title(title)) }.accessibilityLabel(title.name)
+                }
+            }
+            .padding(.horizontal, 22)
+        }
+    }
+
+    private func row(_ title: Title, _ picture: String?, _ detail: String, _ side: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 16) {
+                Artwork(address: picture ?? title.banner ?? title.poster).frame(width: 104, height: 60).clipped()
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title.name).font(.custom(Font.serif, size: 20, relativeTo: .headline)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(detail).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Group { if opening == title.key { ProgressView().tint(.white) } else { Text(side) } }.font(.footnote.weight(.medium)).foregroundStyle(Theme.text).fixedSize()
+            }
+            .padding(.vertical, 12).contentShape(Rectangle())
+            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+        }
+        .buttonStyle(PressStyle())
     }
 
     // MARK: Top of the page
@@ -105,7 +231,7 @@ struct HomeView: View {
                 }
                 Button { watch(title) } label: {
                     HStack(spacing: 10) {
-                        if opening == title.key { ProgressView().tint(Theme.ink) } else { Image(systemName: "play.fill") }
+                        if opening == title.key { ProgressView().tint(Theme.onTint) } else { Image(systemName: "play.fill") }
                         Text(watchLabel(title))
                     }
                 }
@@ -158,7 +284,7 @@ struct HomeView: View {
             Button("Add a source") { model.open(.sources) }.buttonStyle(MainButtonStyle(tint: Theme.accent))
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 24)).padding(.horizontal, 16)
+        .background(.white.opacity(0.08), in: Theme.box(24)).padding(.horizontal, 16)
     }
 
     private var airedShelf: some View {
@@ -255,7 +381,7 @@ struct CoverDeck: View {
                 LazyHStack(spacing: 6) {
                     ForEach(titles) { title in
                         Button { tap(title) } label: {
-                            Artwork(address: title.poster).frame(width: cover.width, height: cover.height).clipShape(RoundedRectangle(cornerRadius: 32))
+                            Artwork(address: title.poster).frame(width: cover.width, height: cover.height).clipShape(Theme.box(32))
                         }
                         .buttonStyle(PressStyle()).accessibilityLabel(title.name)
                         .scrollTransition(.interactive, axis: .horizontal) { content, phase in

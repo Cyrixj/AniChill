@@ -56,11 +56,23 @@ Version 1.4.1 raises the timeline above the system's swipe area after the owner 
 
 Version 1.5.0 adds an optional filter (`PictureEnhancer`): clean, sharpen, enlarge along edges, firm up lines, in Metal on every frame, off by default. It is adapted from AMD FSR 1 (see `THIRD_PARTY.md`). The normal player layer keeps running underneath, so picture in picture and AirPlay show the normal picture. HDR and copy-protected video are left alone. It turns itself off when the phone gets hot or a frame costs over 30 ms. Speed, heat and battery use are not measured on a real phone yet.
 
+Version 1.8.0 has two strengths, because the owner saw very little difference. Light is the old filter with more sharpening, darker lines and a little contrast. Strong runs two small neural networks from Anime4K (Restore CNN M, and Upscale CNN x2 M up to 720p) before the last step. `Tools/make_networks.py` rewrites them for Metal; its output was compared with a reference calculation and matches to within 0.00001. Strong needs a moment to get ready, showing Light meanwhile, and steps down to Light when the phone gets hot or a frame costs over 30 ms. Viewers who had Enhance on get Strong.
+
 ## Touch controls
 
 Version 1.6.0. On the picture: swipe up or down on the right for volume and on the left for brightness, hold the right side for double speed, hold and slide for another place in the episode. The simulator has no system volume, so only the gesture and its display are tested there. Subtitles are remembered by track name, then by language with full dialogue first; sources without a language tag are read from the track's name.
 
 Version 1.7.0. The owner found double speed slow to start on his iPhone. It now begins after 0.15 seconds instead of 0.3 and no longer waits for more buffer; not confirmed on his phone yet. Comparing the enhanced picture has a line that follows a sideways slide, playing or paused.
+
+Version 1.8.0, after the owner's feedback on 1.6 and 1.7. Double speed begins after 0.07 seconds, and sliding sideways no longer turns it into a search; that stays on the left side. The badge and the tap in the hand wait until 0.16 seconds so a plain tap doesn't show them, and a touch shorter than 0.25 seconds still counts as a tap.
+
+## Looks
+
+Version 1.8.0 adds a second look, Cinema, next to the original one (Settings, Appearance). The owner chose it from four themes on the design canvas. `Look` holds the palettes, `Theme` reads the one in use, and `Pill`, `Theme.box` and `Font.display` change shape and lettering with it. Cinema has its own Home page and tab bar; the other pages are shared. The serif is Bodoni Moda (OFL). The original look stays the default.
+
+## Holding an episode
+
+Version 1.8.0. Holding an episode in the list, in the map or in the player's Episodes panel offers Play and Download (or Delete download when it is saved).
 
 ## Known limits
 

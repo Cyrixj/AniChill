@@ -27,7 +27,7 @@ struct SettingsView: View {
                     toggle("Skip openings automatically", $settings.autoSkipIntro)
                     toggle("Try other sources when one fails", $settings.tryOtherSources)
                     if UIDevice.current.userInterfaceIdiom == .phone { toggle("Turn to landscape when playing", $settings.landscapePlayer) }
-                    toggle("Enhance picture", $settings.enhancePicture)
+                    choice("Enhance picture", selection: $settings.enhanceLevel, options: EnhanceLevel.allCases, label: \.label)
                     choice("Skip buttons", selection: $settings.seekStep, options: [5, 10, 15, 30]) { "\($0) seconds" }
                 }
                 panel("Subtitles") {
@@ -41,7 +41,10 @@ struct SettingsView: View {
                     choice("Quality", selection: $settings.downloadQuality, options: [.height(1080), .height(720), .height(480), .height(360), .height(2160)], label: \.label)
                     toggle("Download on Wi-Fi only", $settings.downloadsOnWiFiOnly)
                 }
-                panel("Appearance") { toggle("True black background", $settings.oledBlack) }
+                panel("Appearance") {
+                    LookPicker(selection: $settings.look)
+                    if settings.look != .cinema { toggle("True black background", $settings.oledBlack) }
+                }
                 panel("Storage") {
                     Button { clearCache() } label: { row("Clear artwork and info cache") { value(Int64(cacheBytes).formatted(.byteCount(style: .file))) } }
                 }
@@ -65,16 +68,16 @@ struct SettingsView: View {
 
     private func tile(_ name: String, _ detail: String, _ symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: symbol).font(.title2).foregroundStyle(Theme.accent).frame(height: 28)
+            Image(systemName: symbol).font(.title2).foregroundStyle(Theme.mark).frame(height: 28)
             VStack(alignment: .leading, spacing: 2) { Text(name).font(.headline).foregroundStyle(Theme.text); Text(detail).font(.caption).foregroundStyle(Theme.muted) }
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: RoundedRectangle(cornerRadius: 18))
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: Theme.box(18))
     }
 
     private func panel(_ name: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(name).font(.sectionTitle).accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0) { content() }.padding(.horizontal, 16).padding(.vertical, 4).background(Theme.raised, in: RoundedRectangle(cornerRadius: 18))
+            VStack(spacing: 0) { content() }.padding(.horizontal, 16).padding(.vertical, 4).background(Theme.raised, in: Theme.box(18))
         }
     }
 

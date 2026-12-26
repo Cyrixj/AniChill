@@ -1,25 +1,52 @@
 import SwiftUI
 import UIKit
 
-/// AniChill's look: a dark room, cool light, and colour borrowed from the
-/// artwork on screen.
+/// The colours of the chosen look. Read inside a view, so a change redraws it.
 enum Theme {
-    static let ground = Color(hex: 0x0C0B12)
-    static let raised = Color(hex: 0x18161F)
-    static let lifted = Color(hex: 0x24212D)
-    static let line = Color.white.opacity(0.09)
-    static let text = Color(hex: 0xF1EEF6)
-    static let muted = Color(hex: 0xB3ACC1)
-    static let faint = Color(hex: 0x7B7489)
-    /// Frost: the one colour that is always AniChill's.
-    static let accent = Color(hex: 0x8CE0D3)
-    /// Text on light buttons.
+    static var isCinema: Bool { Looks.shared.current == .cinema }
+    private static var palette: Palette { Looks.shared.current.palette }
+
+    static var ground: Color { palette.ground }
+    static var raised: Color { palette.raised }
+    static var lifted: Color { palette.lifted }
+    static var line: Color { palette.line }
+    static var text: Color { palette.text }
+    static var muted: Color { palette.muted }
+    static var faint: Color { palette.faint }
+    /// The one colour that is always the look's own.
+    static var accent: Color { palette.accent }
+    /// Text on a button in the accent or in a show's colour.
+    static var onTint: Color { palette.onTint }
+    /// Text on white.
     static let ink = Color(hex: 0x181322)
     static let warning = Color(hex: 0xF0B36A)
     static let danger = Color(hex: 0xF2817C)
 
-    static let corner: CGFloat = 16
+    /// The accent as small text or a thin icon. Cinema's red needs more light there.
+    static var mark: Color { link(accent) }
+    static func link(_ tint: Color) -> Color { isCinema && tint == accent ? Color(hex: 0xF25A63) : tint }
+
+    static var corner: CGFloat { isCinema ? 2 : 16 }
+    static func box(_ radius: CGFloat) -> RoundedRectangle { RoundedRectangle(cornerRadius: isCinema ? min(2, radius) : radius) }
     static let gutter: CGFloat = 20
+
+    /// Page titles drawn by iOS follow the look too.
+    @MainActor static func styleBars() {
+        let font = isCinema ? UIFont(name: Font.serif, size: 38) : nil
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: font ?? UIFont.systemFont(ofSize: 31, weight: .heavy, width: .expanded)]
+        if isCinema, let small = UIFont(name: Font.serif, size: 20) { UINavigationBar.appearance().titleTextAttributes = [.font: small] } else { UINavigationBar.appearance().titleTextAttributes = nil }
+    }
+}
+
+/// Rounded ends, or a square plate in Cinema.
+struct Pill: InsettableShape {
+    private var inset: CGFloat = 0
+    private let isSquare = Theme.isCinema
+    func path(in rect: CGRect) -> Path {
+        let area = rect.insetBy(dx: inset, dy: inset)
+        return isSquare ? Path(roundedRect: area, cornerRadius: min(2, area.height / 2)) : Capsule().path(in: area)
+    }
+    func inset(by amount: CGFloat) -> Pill { var copy = self; copy.inset += amount; return copy }
 }
 
 extension Color {
@@ -38,12 +65,18 @@ extension Color {
 }
 
 extension Font {
-    /// Wide, heavy lettering for titles.
-    static func display(_ size: CGFloat) -> Font { .system(size: size, weight: .heavy).width(.expanded) }
-    static let sectionTitle = Font.system(.title3, weight: .bold).width(.expanded)
+    static let serif = "BodoniModa-Display", serifItalic = "BodoniModa-DisplayItalic"
+
+    /// Lettering for the names of shows: wide and heavy, or Cinema's serif.
+    static func display(_ size: CGFloat) -> Font { Theme.isCinema ? .custom(serif, fixedSize: size * 1.18) : .system(size: size, weight: .heavy).width(.expanded) }
+    static var sectionTitle: Font { Theme.isCinema ? .custom(serif, size: 25, relativeTo: .title3) : .system(.title3, weight: .bold).width(.expanded) }
+    static func heading(_ style: TextStyle) -> Font {
+        guard Theme.isCinema else { return .system(style, weight: .bold).width(.expanded) }
+        return .custom(serif, size: style == .headline ? 21 : 19, relativeTo: style)
+    }
 }
 
-private struct GroundKey: EnvironmentKey { static let defaultValue = Theme.ground }
+private struct GroundKey: EnvironmentKey { static var defaultValue: Color { Theme.ground } }
 extension EnvironmentValues {
     /// The page colour: charcoal, or true black in OLED mode.
     var ground: Color {
@@ -64,16 +97,23 @@ extension View {
 
     /// Real glass on iOS 26 and later, a frosted material before that.
     @ViewBuilder
-    func glass(in shape: some Shape = Capsule(), tint: Color? = nil, interactive: Bool = false) -> some View {
+    func glass(in shape: some Shape = Pill(), tint: Color? = nil, interactive: Bool = false) -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
+        if Theme.isCinema {
+            self.plate(shape)
+        } else if #available(iOS 26.0, *) {
             self.glassEffect(Glass.regular.tint(tint).interactive(interactive), in: shape)
         } else {
             self.frosted(shape, tint)
         }
         #else
-        self.frosted(shape, tint)
+        if Theme.isCinema { self.plate(shape) } else { self.frosted(shape, tint) }
         #endif
+    }
+
+    /// Cinema has no glass: a dark plate with a hairline.
+    private func plate(_ shape: some Shape) -> some View {
+        background { ZStack { shape.fill(.black.opacity(0.6)); shape.stroke(.white.opacity(0.28), lineWidth: 1) } }
     }
 
     private func frosted(_ shape: some Shape, _ tint: Color?) -> some View {
@@ -104,9 +144,9 @@ struct MainButtonStyle: ButtonStyle {
     var tint = Color.white
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
+            .font(.headline).foregroundStyle(tint == .white ? Theme.ink : Theme.onTint).lineLimit(1).minimumScaleFactor(0.8)
             .padding(.horizontal, 24).frame(minHeight: 54)
-            .background(tint, in: Capsule())
+            .background(tint, in: Pill())
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.spring(duration: 0.25), value: configuration.isPressed)
     }
@@ -117,7 +157,7 @@ struct QuietButtonStyle: ButtonStyle {
         configuration.label
             .font(.headline).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
             .padding(.horizontal, 20).frame(minHeight: 54)
-            .glass(interactive: true).contentShape(Capsule())
+            .glass(interactive: true).contentShape(Pill())
             .opacity(configuration.isPressed ? 0.8 : 1)
     }
 }
@@ -133,9 +173,9 @@ struct RoundIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(isOn ? tint : Theme.text)
+                .foregroundStyle(isOn ? Theme.link(tint) : Theme.text)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: size, height: size).glass(in: Circle(), interactive: true).contentShape(Circle())
+                .frame(width: size, height: size).glass(in: Pill(), interactive: true).contentShape(Pill())
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(label)
@@ -154,8 +194,9 @@ struct Chip: View {
         }
         .foregroundStyle(isOn ? Theme.ink : Theme.text)
         .padding(.horizontal, 15).frame(minHeight: 38)
-        .background(isOn ? AnyShapeStyle(Theme.text) : AnyShapeStyle(Color.white.opacity(0.1)), in: Capsule())
-        .contentShape(Capsule())
+        .background(isOn ? AnyShapeStyle(Theme.text) : AnyShapeStyle(Color.white.opacity(Theme.isCinema ? 0 : 0.1)), in: Pill())
+        .overlay { if Theme.isCinema, !isOn { Pill().stroke(.white.opacity(0.28), lineWidth: 1) } }
+        .contentShape(Pill())
     }
 }
 
@@ -165,7 +206,7 @@ struct Tag: View {
     var body: some View {
         Text(text).font(.caption2.weight(.bold)).foregroundStyle(tint)
             .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+            .background(tint.opacity(0.14), in: Theme.box(5))
     }
 }
 
@@ -236,7 +277,7 @@ struct Notice: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: symbol).font(.system(size: 34, weight: .light)).foregroundStyle(Theme.accent)
+            Image(systemName: symbol).font(.system(size: 34, weight: .light)).foregroundStyle(Theme.mark)
             Text(title).font(.title3.weight(.bold)).multilineTextAlignment(.center)
             Text(message).font(.subheadline).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
             if let action, let perform {
@@ -254,7 +295,7 @@ struct InlineProblem: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
             Text(message).font(.subheadline).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
-            if let retry { Button("Retry", action: retry).font(.subheadline.weight(.bold)).tint(Theme.accent) }
+            if let retry { Button("Retry", action: retry).font(.subheadline.weight(.bold)).tint(Theme.mark) }
         }
         .padding(14).background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.corner))
     }
@@ -266,8 +307,8 @@ struct ProgressLine: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.22))
-                Capsule().fill(tint).frame(width: max(3, proxy.size.width * min(1, max(0, value))))
+                Pill().fill(.white.opacity(0.22))
+                Pill().fill(tint).frame(width: max(3, proxy.size.width * min(1, max(0, value))))
             }
         }
         .frame(height: 3).accessibilityHidden(true)

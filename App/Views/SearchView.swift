@@ -67,10 +67,10 @@ struct SearchView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
                 ForEach(Array(CatalogueClient.genres.enumerated()), id: \.element) { index, genre in
                     NavigationLink(value: Route.browse(name: genre, BrowseFilter(genres: [genre]))) {
-                        Text(genre).font(.system(.headline, weight: .bold).width(.expanded)).foregroundStyle(Theme.text)
+                        Text(genre).font(.heading(.headline)).foregroundStyle(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 74, alignment: .bottomLeading).padding(14)
                             .background(LinearGradient(colors: [Color(hue: Double(index) / 17, saturation: 0.42, brightness: 0.42), Theme.raised], startPoint: .topTrailing, endPoint: .bottomLeading),
-                                        in: RoundedRectangle(cornerRadius: 14))
+                                        in: Theme.box(14))
                     }
                     .buttonStyle(PressStyle())
                 }

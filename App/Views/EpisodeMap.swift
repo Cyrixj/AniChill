@@ -54,6 +54,8 @@ struct EpisodeMap: View {
                 .buttonStyle(PressStyle()).accessibilityIdentifier("go-to-episode")
         }
         .frame(maxWidth: 560).frame(maxWidth: .infinity).padding(.horizontal, Theme.gutter)
+        // Names and pictures for the menu that opens when a square is held.
+        .task(id: block) { await model.guide.load(title, slice(block).map(\.number)) }
         .onChange(of: next?.ref, initial: true) { _, ref in if focus == nil { showBlock(of: ref) } }
         .alert("Go to episode", isPresented: $asksNumber) {
             TextField("Number", text: $number).keyboardType(.decimalPad)
@@ -74,9 +76,9 @@ struct EpisodeMap: View {
             if selecting {
                 let refs = Set(slice(block).map(\.ref)), all = refs.isSubset(of: selected)
                 Button(all ? "Clear these" : "Select these") { if all { selected.subtract(refs) } else { selected.formUnion(refs) } }
-                    .font(.subheadline.weight(.bold)).foregroundStyle(tint)
+                    .font(.subheadline.weight(.bold)).foregroundStyle(Theme.link(tint))
             } else {
-                HStack(spacing: 6) { RoundedRectangle(cornerRadius: 4).fill(tint.opacity(0.4)).frame(width: 12, height: 12); Text("Watched") }
+                HStack(spacing: 6) { Theme.box(4).fill(tint.opacity(0.4)).frame(width: 12, height: 12); Text("Watched") }
                 HStack(spacing: 6) { Circle().fill(Theme.text).frame(width: 6, height: 6); Text("Saved") }
             }
         }
@@ -88,27 +90,38 @@ struct EpisodeMap: View {
         let isPicked = selected.contains(episode.ref), isNext = episode.ref == next?.ref
         let isFull = selecting ? isPicked : isNext
         let started = !isWatched && (state?.fraction ?? 0) > 0.01
-        let shape = RoundedRectangle(cornerRadius: 12)
+        let shape = Theme.box(12)
         return Button {
             if selecting { if selected.remove(episode.ref) == nil { selected.insert(episode.ref) } }
             else if shown?.ref == episode.ref { play(episode) }
             else { withAnimation(.easeOut(duration: 0.2)) { focus = episode.ref } }
         } label: {
-            shape.fill(isFull ? AnyShapeStyle(tint) : isWatched ? AnyShapeStyle(tint.opacity(0.2)) : AnyShapeStyle(Color.white.opacity(0.03)))
-                .overlay { if !isFull, !isWatched { shape.strokeBorder(.white.opacity(0.22), lineWidth: 1.5) } }
+            shape.fill(isFull ? AnyShapeStyle(tint) : isWatched ? AnyShapeStyle(Theme.isCinema ? Color(hex: 0x3A0F14) : tint.opacity(0.2)) : AnyShapeStyle(Color.white.opacity(0.03)))
+                .overlay { if !isFull, !isWatched { shape.strokeBorder(.white.opacity(0.28), lineWidth: Theme.isCinema ? 1 : 1.5) } }
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     Text(episode.label).font(.system(size: 14, weight: isFull ? .heavy : .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 3)
-                        .foregroundStyle(isFull ? Theme.ink : isWatched ? Theme.text.opacity(0.75) : Theme.text)
+                        .foregroundStyle(isFull ? Theme.onTint : isWatched ? (Theme.isCinema ? Color(hex: 0xF3CFCF) : Theme.text.opacity(0.75)) : Theme.text)
                 }
                 .overlay(alignment: .bottom) {
-                    if isSaved { Circle().fill(isFull ? Theme.ink : Theme.text).frame(width: 5, height: 5).padding(.bottom, 5) }
+                    if isSaved { Circle().fill(isFull ? Theme.onTint : Theme.text).frame(width: 5, height: 5).padding(.bottom, 5) }
                     else if started, !isFull { ProgressLine(value: state?.fraction ?? 0, tint: tint).padding(.horizontal, 9).padding(.bottom, 6) }
                 }
-                .overlay { if !selecting, shown?.ref == episode.ref { shape.strokeBorder(.white, lineWidth: 2.5) } }
+                .overlay { if !selecting, shown?.ref == episode.ref {
+                        if Theme.isCinema { shape.stroke(isFull ? tint : .white, lineWidth: 1.5).padding(-2.5) } else { shape.strokeBorder(.white, lineWidth: 2.5) }
+                    } }
                 .contentShape(shape)
         }
-        .buttonStyle(PressStyle()).accessibilityIdentifier("cell-\(episode.label)")
+        .buttonStyle(PressStyle())
+        .contextMenu {
+            if !selecting {
+                EpisodeActions(isStarted: started, record: downloads.record(titleKey: title.key, episode: episode.number), play: { play(episode) }, download: { download(episode) }, delete: { downloads.remove($0) })
+                Button(isWatched ? "Mark as not watched" : "Mark as watched", systemImage: isWatched ? "eye.slash" : "eye") {
+                    Task { await model.setWatched(!isWatched, title: title, episodes: [episode.number]) }
+                }
+            }
+        } preview: { EpisodePreview(title: title, episode: model.guide.described(title, episode), info: model.guide.info(title, episode.number), tint: tint) }
+        .accessibilityIdentifier("cell-\(episode.label)")
         .accessibilityLabel(["Episode \(episode.label)", isWatched ? "watched" : started ? "started" : nil, isSaved ? "saved" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(isPicked || (!selecting && shown?.ref == episode.ref) ? .isSelected : [])
     }
@@ -122,13 +135,13 @@ struct EpisodeMap: View {
                         let part = slice(item), done = Double(part.filter { progress[$0.number]?.watched == true }.count) / Double(max(1, part.count))
                         Button { withAnimation(.easeOut(duration: 0.2)) { block = item } } label: {
                             HStack(spacing: 4) {
-                                Capsule().fill(.white.opacity(0.18)).frame(width: 4, height: 32)
-                                    .overlay(alignment: .top) { Capsule().fill(tint).frame(width: 4, height: 32 * done) }
+                                Pill().fill(.white.opacity(0.18)).frame(width: 4, height: 32)
+                                    .overlay(alignment: .top) { Pill().fill(tint).frame(width: 4, height: 32 * done) }
                                 Text(part.first?.label ?? "").font(.system(size: 12.5, weight: item == block ? .bold : .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
                                     .foregroundStyle(item == block ? Theme.text : Theme.muted).frame(maxWidth: .infinity, alignment: .trailing)
                             }
                             .padding(.horizontal, 4).frame(width: 44, height: 44)
-                            .background(.white.opacity(item == block ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 11)).contentShape(Rectangle())
+                            .background(.white.opacity(item == block ? 0.14 : 0), in: Theme.box(11)).contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle()).id(item)
                         .accessibilityLabel("Episodes \(part.first?.label ?? "") to \(part.last?.label ?? "")").accessibilityIdentifier("block-\(item)")

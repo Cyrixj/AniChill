@@ -3,54 +3,87 @@ import Metal
 import QuartzCore
 import UIKit
 
-/// The filter itself: cleans up compression specks, sharpens the frame at its own size, enlarges it along
-/// its edges, then firms up the lines. Light enough to run on every frame.
+/// How much the picture is worked on.
+enum EnhanceLevel: String, CaseIterable, Sendable {
+    case off, light, strong
+    var label: String { rawValue.capitalized }
+}
+
+/// The filter itself. Light cleans up compression specks, sharpens the frame at its own size, enlarges it
+/// along its edges, then firms up the lines. Strong redraws the lines with two small neural networks
+/// trained on anime before that last step.
 ///
 /// The enlarging and sharpening steps follow AMD FidelityFX Super Resolution 1.0,
-/// Copyright (c) 2021 Advanced Micro Devices, Inc., used under the MIT License.
-/// The licence text is in THIRD_PARTY.md.
+/// Copyright (c) 2021 Advanced Micro Devices, Inc. The networks are Anime4K's,
+/// Copyright (c) 2019-2021 bloc97. Both are used under the MIT License; see THIRD_PARTY.md.
 final class PictureFilter {
     let device: MTLDevice
     let queue: MTLCommandQueue
-    private let convert, clean, sharpen, enlarge, finish: MTLRenderPipelineState
+    private let convert, clean, sharpen, enlarge, fit, finish: MTLRenderPipelineState
+    private var networks: Networks?
     private var cache: CVMetalTextureCache?
-    private var plain, tidy, crisp, large: MTLTexture?
+    private var plain, tidy, crisp, large, double: MTLTexture?
+    private var steps = [MTLTexture?](repeating: nil, count: 8)
+
+    /// Eight steps each: one repairs lines at the frame's size, the other doubles it.
+    struct Networks { let restore, upscale: [MTLRenderPipelineState]; let shuffle: MTLRenderPipelineState }
+    var hasNetworks: Bool { networks != nil }
 
     /// Must match `Settings` in the shader source.
     private struct Values {
         var toRed: SIMD4<Float>
         var toGreen: SIMD4<Float>
         var toBlue: SIMD4<Float>
+        /// First sharpening, last sharpening, line darkening and its limit.
+        var lines: SIMD4<Float>
         var split: Float
-        var pad: SIMD3<Float> = .zero
+        var contrast: Float
+        var saturation: Float
+        var pad: Float = 0
     }
 
     init?(device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         // Built from source at run time, so the build needs no Metal toolchain.
-        guard let device, let queue = device.makeCommandQueue(), let library = try? device.makeLibrary(source: Self.source, options: nil) else { return nil }
-        func pipeline(_ name: String, _ format: MTLPixelFormat) -> MTLRenderPipelineState? {
-            let description = MTLRenderPipelineDescriptor()
-            description.vertexFunction = library.makeFunction(name: "corner")
-            description.fragmentFunction = library.makeFunction(name: name)
-            description.colorAttachments[0].pixelFormat = format
-            return try? device.makeRenderPipelineState(descriptor: description)
-        }
+        guard let device, let queue = device.makeCommandQueue(), let library = try? device.makeLibrary(source: Self.common + Self.source, options: nil) else { return nil }
+        func pipeline(_ name: String, _ format: MTLPixelFormat) -> MTLRenderPipelineState? { Self.pipeline(library, name, format) }
         guard let convert = pipeline("convert", .rgba8Unorm), let clean = pipeline("clean", .rgba8Unorm), let sharpen = pipeline("sharpen", .rgba8Unorm),
-              let enlarge = pipeline("enlarge", .rgba8Unorm), let finish = pipeline("finish", .bgra8Unorm) else { return nil }
+              let enlarge = pipeline("enlarge", .rgba8Unorm), let fit = pipeline("fit", .rgba8Unorm), let finish = pipeline("finish", .bgra8Unorm) else { return nil }
         self.device = device
         self.queue = queue
-        (self.convert, self.clean, self.sharpen, self.enlarge, self.finish) = (convert, clean, sharpen, enlarge, finish)
+        (self.convert, self.clean, self.sharpen, self.enlarge, self.fit, self.finish) = (convert, clean, sharpen, enlarge, fit, finish)
         CVMetalTextureCacheCreate(nil, nil, device, nil, &cache)
         if cache == nil { return nil }
     }
 
+    private static func pipeline(_ library: MTLLibrary, _ name: String, _ format: MTLPixelFormat) -> MTLRenderPipelineState? {
+        let description = MTLRenderPipelineDescriptor()
+        description.vertexFunction = library.makeFunction(name: "corner")
+        description.fragmentFunction = library.makeFunction(name: name)
+        description.colorAttachments[0].pixelFormat = format
+        return try? library.device.makeRenderPipelineState(descriptor: description)
+    }
+
+    /// Takes a moment, so it runs in the background; Light fills in until then.
+    static func makeNetworks(_ device: MTLDevice) -> Networks? {
+        guard let file = Bundle.main.url(forResource: "AnimeNetworks", withExtension: "txt"), let source = try? String(contentsOf: file, encoding: .utf8),
+              let library = try? device.makeLibrary(source: common + near + source, options: nil) else { return nil }
+        func steps(_ name: String, last: MTLPixelFormat) -> [MTLRenderPipelineState] { (0..<8).compactMap { pipeline(library, "\(name)\($0)", $0 == 7 ? last : .rgba16Float) } }
+        let restore = steps("restore", last: .rgba8Unorm), upscale = steps("upscale", last: .rgba16Float)
+        guard restore.count == 8, upscale.count == 8, let shuffle = pipeline(library, "shuffle", .rgba8Unorm) else { return nil }
+        return Networks(restore: restore, upscale: upscale, shuffle: shuffle)
+    }
+
+    func use(_ networks: Networks) { self.networks = networks }
+
     /// Draws the frame into `target`. Left of `split` (0 to 1) stays untouched.
-    func draw(_ frame: CVPixelBuffer, into target: MTLTexture, split: Float, buffer: MTLCommandBuffer) -> Bool {
+    func draw(_ frame: CVPixelBuffer, into target: MTLTexture, level: EnhanceLevel = .light, split: Float, buffer: MTLCommandBuffer) -> Bool {
         let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame)
         guard let light = texture(frame, 0, .r8Unorm), let color = texture(frame, 1, .rg8Unorm),
-              let plain = reuse(&plain, width, height), let tidy = reuse(&tidy, width, height), let crisp = reuse(&crisp, width, height), let large = reuse(&large, target.width, target.height),
+              let plain = reuse(&plain, width, height), let tidy = reuse(&tidy, width, height),
+              let crisp = reuse(&crisp, width, height), let large = reuse(&large, target.width, target.height),
               let lightTexture = CVMetalTextureGetTexture(light), let colorTexture = CVMetalTextureGetTexture(color) else { return false }
-        var values = Self.values(for: frame, split: split)
+        let networks = level == .strong ? networks : nil
+        var values = Self.values(for: frame, split: split, isStrong: networks != nil)
         func pass(_ pipeline: MTLRenderPipelineState, _ inputs: [MTLTexture], _ output: MTLTexture) {
             let description = MTLRenderPassDescriptor()
             description.colorAttachments[0].texture = output
@@ -65,8 +98,28 @@ final class PictureFilter {
         }
         pass(convert, [lightTexture, colorTexture], plain)
         pass(clean, [plain], tidy)
-        pass(sharpen, [tidy], crisp)
-        pass(enlarge, [crisp], large)
+        if let networks {
+            var layers: [MTLTexture] = []
+            for index in 0..<8 {
+                guard let layer = reuse(&steps[index], width, height, .rgba16Float) else { return false }
+                layers.append(layer)
+            }
+            func run(_ network: [MTLRenderPipelineState], _ input: MTLTexture, _ output: MTLTexture) {
+                pass(network[0], [input], layers[0])
+                for index in 1..<7 { pass(network[index], [layers[index - 1]], layers[index]) }
+                pass(network[7], Array(layers.prefix(7)) + [input], output)
+            }
+            run(networks.restore, tidy, crisp)
+            // Doubling pays off up to 720p. Above that there is little left to enlarge.
+            if height <= 800, target.width * 5 > width * 6, let double = reuse(&double, width * 2, height * 2) {
+                run(networks.upscale, crisp, layers[7])
+                pass(networks.shuffle, [layers[7], crisp], double)
+                pass(double.width < large.width ? enlarge : fit, [double], large)
+            } else { pass(crisp.width < large.width ? enlarge : fit, [crisp], large) }
+        } else {
+            pass(sharpen, [tidy], crisp)
+            pass(enlarge, [crisp], large)
+        }
         pass(finish, [large, plain], target)
         // The frame has to stay alive until the GPU is done with it.
         buffer.addCompletedHandler { _ in _ = (light, color, frame) }
@@ -80,9 +133,9 @@ final class PictureFilter {
         return result
     }
 
-    private func reuse(_ slot: inout MTLTexture?, _ width: Int, _ height: Int) -> MTLTexture? {
+    private func reuse(_ slot: inout MTLTexture?, _ width: Int, _ height: Int, _ format: MTLPixelFormat = .rgba8Unorm) -> MTLTexture? {
         if let slot, slot.width == width, slot.height == height { return slot }
-        let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
+        let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         description.usage = [.renderTarget, .shaderRead]
         description.storageMode = .private
         slot = device.makeTexture(descriptor: description)
@@ -90,7 +143,7 @@ final class PictureFilter {
     }
 
     /// Video-range colour conversion for the frame's own standard.
-    private static func values(for frame: CVPixelBuffer, split: Float) -> Values {
+    private static func values(for frame: CVPixelBuffer, split: Float, isStrong: Bool) -> Values {
         let matrix = CVBufferCopyAttachment(frame, kCVImageBufferYCbCrMatrixKey, nil) as? String
         let isSD = matrix == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String) || (matrix == nil && CVPixelBufferGetHeight(frame) < 720)
         let red: Float = isSD ? 0.299 : 0.2126, blue: Float = isSD ? 0.114 : 0.0722, green = 1 - red - blue
@@ -98,14 +151,15 @@ final class PictureFilter {
         let r = 2 * (1 - red) * c, b = 2 * (1 - blue) * c
         let gb = -2 * (1 - blue) * blue / green * c, gr = -2 * (1 - red) * red / green * c
         let black = -16 / 255 * y, middle: Float = 128 / 255
-        return Values(toRed: [y, 0, r, black - middle * r], toGreen: [y, gb, gr, black - middle * (gb + gr)], toBlue: [y, b, 0, black - middle * b], split: split)
+        return Values(toRed: [y, 0, r, black - middle * r], toGreen: [y, gb, gr, black - middle * (gb + gr)], toBlue: [y, b, 0, black - middle * b],
+                      lines: isStrong ? [0, 0.9, 0.5, 0.12] : [0.9, 0.9, 0.7, 0.14], split: split, contrast: isStrong ? 0.25 : 0.1, saturation: isStrong ? 1.08 : 1.03)
     }
 
-    private static let source = """
+    private static let common = """
     #include <metal_stdlib>
     using namespace metal;
 
-    struct Settings { float4 toRed; float4 toGreen; float4 toBlue; float split; float3 pad; };
+    struct Settings { float4 toRed; float4 toGreen; float4 toBlue; float4 lines; float split; float contrast; float saturation; float pad; };
     struct Point { float4 position [[position]]; float2 uv; };
     constexpr sampler smooth_(filter::linear, address::clamp_to_edge);
 
@@ -116,6 +170,26 @@ final class PictureFilter {
         out.uv = uv;
         return out;
     }
+
+    """
+
+    private static let near = """
+
+    static half4 near(texture2d<half> image, int2 place) {
+        int2 last = int2(image.get_width(), image.get_height()) - 1;
+        return image.read(uint2(clamp(place, int2(0), last)));
+    }
+
+    // Four values per pixel become a two by two block, added to the enlarged picture.
+    fragment half4 shuffle(Point in [[stage_in]], texture2d<half> detail [[texture(0)]], texture2d<half> image [[texture(1)]]) {
+        int2 p = int2(in.position.xy);
+        half4 four = near(detail, p / 2);
+        return half4(saturate(image.sample(smooth_, in.uv).rgb + four[(p.y & 1) * 2 + (p.x & 1)]), 1);
+    }
+
+    """
+
+    private static let source = """
 
     static float3 at(texture2d<float> image, int2 place) {
         int2 last = int2(image.get_width(), image.get_height()) - 1;
@@ -159,9 +233,11 @@ final class PictureFilter {
         return saturate((lobe * (b + d + f + h) + e) / (4 * lobe + 1));
     }
 
-    fragment float4 sharpen(Point in [[stage_in]], texture2d<float> image [[texture(0)]]) {
-        return float4(firm(image, int2(in.position.xy), 0.65), 1);
+    fragment float4 sharpen(Point in [[stage_in]], texture2d<float> image [[texture(0)]], constant Settings &s [[buffer(0)]]) {
+        return float4(firm(image, int2(in.position.xy), s.lines.x), 1);
     }
+
+    fragment float4 fit(Point in [[stage_in]], texture2d<float> image [[texture(0)]]) { return image.sample(smooth_, in.uv); }
 
     static void look(thread float2 &direction, thread float &length, float w, float a, float b, float c, float d, float e) {
         float x = max(abs(d - c), abs(c - b)), dx = d - b;
@@ -205,7 +281,7 @@ final class PictureFilter {
         return float4(clamp(sum / weight, low, high), 1);
     }
 
-    // A last sharpening at full size, and slightly darker ink lines.
+    // A last sharpening at full size, darker ink lines, and a little more depth and colour.
     fragment float4 finish(Point in [[stage_in]], texture2d<float> image [[texture(0)]], texture2d<float> original [[texture(1)]],
                            constant Settings &s [[buffer(0)]]) {
         if (s.split > 0) {
@@ -213,13 +289,15 @@ final class PictureFilter {
             if (edge < 1.5) return float4(1);
             if (in.uv.x < s.split) return float4(original.sample(smooth_, in.uv).rgb, 1);
         }
-        float3 color = firm(image, int2(in.position.xy), 0.8);
+        float3 color = firm(image, int2(in.position.xy), s.lines.y);
         float2 reach = 1.25 / float2(original.get_width(), original.get_height());
         float3 around = (image.sample(smooth_, in.uv + float2(reach.x, 0)).rgb + image.sample(smooth_, in.uv - float2(reach.x, 0)).rgb
                        + image.sample(smooth_, in.uv + float2(0, reach.y)).rgb + image.sample(smooth_, in.uv - float2(0, reach.y)).rgb) * 0.25;
         const float3 luma = float3(0.2126, 0.7152, 0.0722);
         float ink = min(dot(color, luma) - dot(around, luma) + 0.01, 0.0);
-        return float4(saturate(color + clamp(ink * 0.5, -0.12, 0.0)), 1);
+        color = saturate(color + clamp(ink * s.lines.z, -s.lines.w, 0.0));
+        color += s.contrast * (color * color * (3 - 2 * color) - color);
+        return float4(saturate(mix(float3(dot(color, luma)), color, s.saturation)), 1);
     }
     """
 }
@@ -228,10 +306,11 @@ final class PictureFilter {
 /// playing underneath, so picture in picture and AirPlay carry on unchanged.
 @MainActor
 final class PictureEnhancer: NSObject {
-    enum Trouble { case unsupported, tooSlow, tooHot }
+    enum Trouble { case unsupported, steppedDown, tooSlow, tooHot }
 
     let layer = CAMetalLayer()
     var onTrouble: ((Trouble) -> Void)?
+    var level = EnhanceLevel.light { didSet { if level != oldValue { averageCost = 0; prepare(); redraw() } } }
     /// 0 shows only the enhanced picture; otherwise the share on the left that stays untouched.
     var split: Float = 0 { didSet { redraw() } }
     /// Off while the picture is shown somewhere else.
@@ -245,6 +324,7 @@ final class PictureEnhancer: NSObject {
     private var link: CADisplayLink?
     private var lastFrame: CVPixelBuffer?
     private var inFlight = 0
+    private var isPreparing = false
     /// A change came while the GPU was busy; paused video has no next frame to show it.
     private var isStale = false
 
@@ -263,6 +343,7 @@ final class PictureEnhancer: NSObject {
         if filter == nil { filter = PictureFilter() }
         guard let filter else { onTrouble?(.unsupported); return }
         layer.device = filter.device
+        prepare()
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             kCVPixelBufferMetalCompatibilityKey as String: true
@@ -275,6 +356,24 @@ final class PictureEnhancer: NSObject {
         link.add(to: .main, forMode: .common)
         self.link = link
     }
+
+    /// Builds the networks once, away from the main thread.
+    private func prepare() {
+        guard level == .strong, let filter, !filter.hasNetworks, !isPreparing else { return }
+        isPreparing = true
+        let device = filter.device
+        Task.detached(priority: .userInitiated) {
+            let networks = PictureFilter.makeNetworks(device)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                isPreparing = false
+                if let networks { filter.use(networks); averageCost = 0; redraw() } else if output != nil { level = .light; onTrouble?(.steppedDown) }
+            }
+        }
+    }
+
+    /// True once Strong shows its own picture instead of Light's.
+    var isAtFullStrength: Bool { level == .strong && filter?.hasNetworks == true }
 
     func stop() {
         link?.invalidate()
@@ -321,7 +420,7 @@ final class PictureEnhancer: NSObject {
 
     private func draw(_ frame: CVPixelBuffer) {
         guard let filter, inFlight < 2, layer.drawableSize.width > 1, let drawable = layer.nextDrawable(), let buffer = filter.queue.makeCommandBuffer(),
-              filter.draw(frame, into: drawable.texture, split: split, buffer: buffer) else { return }
+              filter.draw(frame, into: drawable.texture, level: level, split: split, buffer: buffer) else { return }
         inFlight += 1
         buffer.addCompletedHandler { [weak self] done in
             let cost = done.gpuEndTime - done.gpuStartTime
@@ -346,6 +445,7 @@ final class PictureEnhancer: NSObject {
     private func checkLoad() {
         let isHot = [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
         guard isHot || averageCost > 0.03, !ProcessInfo.processInfo.arguments.contains("-uitest") else { return }
+        if level == .strong { level = .light; onTrouble?(.steppedDown); return }
         stop()
         onTrouble?(isHot ? .tooHot : .tooSlow)
     }

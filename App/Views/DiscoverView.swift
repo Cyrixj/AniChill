@@ -29,7 +29,7 @@ struct DiscoverView: View {
                                         Text(module.manifest.supportsLive ? "Live channels" : "Shelves").font(.caption).foregroundStyle(Theme.muted)
                                     }
                                 }
-                                .foregroundStyle(Theme.text).padding(12).padding(.trailing, 8).background(Theme.raised, in: RoundedRectangle(cornerRadius: 16))
+                                .foregroundStyle(Theme.text).padding(12).padding(.trailing, 8).background(Theme.raised, in: Theme.box(16))
                             }
                             .buttonStyle(PressStyle())
                         }
@@ -45,13 +45,13 @@ struct DiscoverView: View {
 
     private func tile(_ name: String, _ detail: String, _ symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(Theme.accent).frame(height: 28)
+            Image(systemName: symbol).font(.title3).foregroundStyle(Theme.mark).frame(height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.headline).foregroundStyle(Theme.text)
                 Text(detail).font(.caption).foregroundStyle(Theme.muted)
             }
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: RoundedRectangle(cornerRadius: 16))
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: Theme.box(16))
     }
 }
 
@@ -196,8 +196,8 @@ struct ScheduleView: View {
                                         Text(date.formatted(.dateTime.weekday(.abbreviated))).font(.caption.weight(.semibold))
                                         Text(date.formatted(.dateTime.day())).font(.title3.weight(.bold))
                                     }
-                                    .foregroundStyle(day == date ? Color.black : Theme.text).frame(width: 54, height: 62)
-                                    .background(day == date ? Theme.accent : Theme.raised, in: RoundedRectangle(cornerRadius: 14))
+                                    .foregroundStyle(day == date ? Theme.onTint : Theme.text).frame(width: 54, height: 62)
+                                    .background(day == date ? Theme.accent : Theme.raised, in: Theme.box(14))
                                 }
                                 .buttonStyle(PressStyle()).id(date)
                             }
@@ -216,7 +216,7 @@ struct ScheduleView: View {
                             HStack(spacing: 14) {
                                 Text(episode.airsAt.formatted(date: .omitted, time: .shortened)).font(.subheadline.weight(.semibold).monospacedDigit())
                                     .foregroundStyle(episode.airsAt < .now ? Theme.accent : Theme.muted).frame(width: 74, alignment: .leading)
-                                Artwork(address: episode.title.poster).frame(width: 46, height: 66).clipShape(RoundedRectangle(cornerRadius: 7))
+                                Artwork(address: episode.title.poster).frame(width: 46, height: 66).clipShape(Theme.box(7))
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(episode.title.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.leading)
                                     Text(episode.title.genres.prefix(3).joined(separator: " · ")).font(.caption).foregroundStyle(Theme.muted)

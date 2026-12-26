@@ -64,7 +64,7 @@ struct LibraryView: View {
                 ForEach(history, id: \.progress.id) { entry in
                     NavigationLink(value: Route.title(entry.title)) {
                         HStack(spacing: 14) {
-                            Artwork(address: entry.title.poster).frame(width: 46, height: 66).clipShape(RoundedRectangle(cornerRadius: 7))
+                            Artwork(address: entry.title.poster).frame(width: 46, height: 66).clipShape(Theme.box(7))
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(entry.title.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
                                 Text("Episode \(entry.progress.episode.formatted()) · \(entry.progress.updatedAt.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(Theme.muted)

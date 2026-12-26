@@ -38,6 +38,8 @@ final class PlayerController: NSObject {
     /// picture covers the system's own.
     private(set) var caption: String?
     private(set) var isEnhancing = false
+    /// What is on screen now; the phone can step down from the chosen level.
+    private(set) var enhanceLevel = EnhanceLevel.off
     /// Leaves the left half as it came, to judge the difference.
     var comparesPicture = false {
         didSet {
@@ -131,8 +133,9 @@ final class PlayerController: NSObject {
         surface.onLayout = { [weak self] in self?.placeEnhancer() }
         enhancer.onTrouble = { [weak self] trouble in
             guard let self else { return }
-            stopEnhancing()
+            if trouble == .steppedDown { enhanceLevel = .light } else { stopEnhancing() }
             switch trouble {
+            case .steppedDown: show(notice: "Enhance set to Light to keep playback smooth")
             case .unsupported: show(notice: "This video can't be enhanced")
             case .tooSlow: show(notice: "Enhance turned off to keep playback smooth")
             case .tooHot: show(notice: "Enhance turned off to let the phone cool down")
@@ -144,14 +147,18 @@ final class PlayerController: NSObject {
 
     // MARK: Enhanced picture
 
-    func setEnhanced(_ isOn: Bool) {
-        settings.enhancePicture = isOn
-        if isOn { startEnhancing() } else { stopEnhancing() }
+    func setEnhance(_ level: EnhanceLevel) {
+        settings.enhanceLevel = level
+        if level == .off { stopEnhancing(); return }
+        enhanceLevel = level
+        if isEnhancing { enhancer.level = level } else { startEnhancing() }
     }
 
     private func startEnhancing() {
-        guard settings.enhancePicture, let playerItem = player.currentItem, !isEnhancing else { return }
+        guard settings.enhanceLevel != .off, let playerItem = player.currentItem, !isEnhancing else { return }
         isEnhancing = true
+        enhanceLevel = settings.enhanceLevel
+        enhancer.level = enhanceLevel
         let output = AVPlayerItemLegibleOutput()
         output.suppressesPlayerRendering = true
         output.setDelegate(self, queue: .main)
@@ -167,6 +174,7 @@ final class PlayerController: NSObject {
         captionOutput = nil
         caption = nil
         isEnhancing = false
+        enhanceLevel = .off
         comparesPicture = false
         enhancer.stop()
     }

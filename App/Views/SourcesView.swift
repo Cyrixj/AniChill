@@ -11,10 +11,10 @@ struct ModuleIcon: View {
         ZStack {
             if let address { Artwork(address: address, symbol: "puzzlepiece.extension") } else {
                 Theme.lifted
-                Text(name.prefix(1)).font(.system(size: size * 0.45, weight: .black).width(.expanded)).foregroundStyle(Theme.accent)
+                Text(name.prefix(1)).font(.system(size: size * 0.45, weight: .black).width(.expanded)).foregroundStyle(Theme.mark)
             }
         }
-        .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: size * 0.24))
+        .frame(width: size, height: size).clipShape(Theme.box(size * 0.24))
     }
 }
 
@@ -36,7 +36,7 @@ struct SourcesView: View {
                         HStack {
                             Label(sources.updates.count == 1 ? "1 update ready" : "\(sources.updates.count) updates ready", systemImage: "arrow.triangle.2.circlepath")
                             Spacer()
-                            if isPreparing { ProgressView() } else { Text("Update").fontWeight(.bold).foregroundStyle(Theme.accent) }
+                            if isPreparing { ProgressView() } else { Text("Update").fontWeight(.bold).foregroundStyle(Theme.mark) }
                         }
                     }
                     .disabled(isPreparing)
@@ -154,7 +154,7 @@ struct AddRepositoryView: View {
                 Text("Paste the address of a module repository. A GitHub link works too.").foregroundStyle(Theme.muted)
                 TextField("https://github.com/owner/repository", text: $address)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).submitLabel(.go).focused($focused)
-                    .padding(16).background(Theme.raised, in: RoundedRectangle(cornerRadius: 14)).onSubmit(load).accessibilityIdentifier("repository-address")
+                    .padding(16).background(Theme.raised, in: Theme.box(14)).onSubmit(load).accessibilityIdentifier("repository-address")
                 if let problem { InlineProblem(message: problem) }
                 Button(action: load) { HStack { if isLoading { ProgressView().tint(.black) }; Text("Add repository") }.frame(maxWidth: .infinity) }
                     .buttonStyle(MainButtonStyle(tint: Theme.accent)).disabled(address.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
@@ -319,7 +319,7 @@ struct QuickReviewView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     HStack(spacing: -10) {
-                        ForEach(request.pending.prefix(6)) { ModuleIcon(address: $0.iconUrl, name: $0.package.manifest.name, size: 52).overlay(RoundedRectangle(cornerRadius: 12.5).stroke(Theme.ground, lineWidth: 3)) }
+                        ForEach(request.pending.prefix(6)) { ModuleIcon(address: $0.iconUrl, name: $0.package.manifest.name, size: 52).overlay(Theme.box(12.5).stroke(Theme.ground, lineWidth: 3)) }
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(heading).font(.display(24)).fixedSize(horizontal: false, vertical: true)
@@ -378,7 +378,7 @@ struct QuickReviewView: View {
 
     private func point(_ symbol: String, _ name: String, _ text: String, tint: Color = Theme.accent) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(tint).frame(width: 28)
+            Image(systemName: symbol).font(.title3).foregroundStyle(Theme.link(tint)).frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.headline)
                 Text(text).font(.subheadline).foregroundStyle(Theme.muted)
@@ -539,10 +539,10 @@ struct SourceBrowseView: View {
     private func channel(_ item: SourceItem) -> some View {
         Button { play(item) } label: {
             VStack(alignment: .leading, spacing: 10) {
-                Artwork(address: item.image, symbol: "tv").frame(height: 88).clipShape(RoundedRectangle(cornerRadius: 10))
+                Artwork(address: item.image, symbol: "tv").frame(height: 88).clipShape(Theme.box(10))
                 HStack(spacing: 6) { Circle().fill(Theme.danger).frame(width: 7, height: 7); Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1) }.foregroundStyle(Theme.text)
             }
-            .padding(12).background(Theme.raised, in: RoundedRectangle(cornerRadius: 16))
+            .padding(12).background(Theme.raised, in: Theme.box(16))
         }
         .buttonStyle(PressStyle()).accessibilityLabel("Watch \(item.title) live")
     }

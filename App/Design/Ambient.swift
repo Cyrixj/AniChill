@@ -9,7 +9,7 @@ final class PosterColors {
     private var found: [String: String] = [:]
 
     /// The show's colour, or AniChill's own until the poster has been read.
-    func tint(_ poster: String?) -> Color { Color(artwork: poster.flatMap { found[$0] }) ?? Theme.accent }
+    func tint(_ poster: String?) -> Color { Theme.isCinema ? Theme.accent : Color(artwork: poster.flatMap { found[$0] }) ?? Theme.accent }
 
     func learn(_ poster: String?) async {
         guard let poster, found[poster] == nil, let url = URL(string: poster), let color = await ImageLoader.shared.accent(url) else { return }
@@ -28,7 +28,7 @@ struct Ambient: View {
     var body: some View {
         ZStack {
             ground
-            if let shown {
+            if let shown, !Theme.isCinema {
                 Color.clear
                     .overlay { Image(uiImage: shown.image).resizable().interpolation(.high).scaledToFill() }
                     .clipped().id(shown.address).transition(.opacity)
@@ -73,14 +73,14 @@ struct PillPicker<Value: Hashable>: View {
                     Text(option.label).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                         .foregroundStyle(isOn ? Theme.ink : Theme.muted).padding(.horizontal, 16)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background { if isOn { Capsule().fill(Theme.text).matchedGeometryEffect(id: "on", in: marker) } }
-                        .contentShape(Capsule())
+                        .background { if isOn { Pill().fill(Theme.text).matchedGeometryEffect(id: "on", in: marker) } }
+                        .contentShape(Pill())
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(isOn ? .isSelected : [])
             }
         }
-        .padding(3).frame(height: height).background(.white.opacity(0.1), in: Capsule())
-        .overlay { Capsule().stroke(.white.opacity(0.12), lineWidth: 1) }
+        .padding(3).frame(height: height).background(.white.opacity(0.1), in: Pill())
+        .overlay { Pill().stroke(.white.opacity(0.12), lineWidth: 1) }
         .accessibilityElement(children: .contain).accessibilityLabel(name)
     }
 }

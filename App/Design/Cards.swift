@@ -22,7 +22,7 @@ struct PosterCard: View {
                     .overlay(alignment: .topTrailing) {
                         if let score = title.score, rank == nil {
                             Text("\(score)%").font(.caption2.weight(.bold)).foregroundStyle(.white)
-                                .padding(.horizontal, 6).padding(.vertical, 3).background(.black.opacity(0.62), in: Capsule()).padding(7)
+                                .padding(.horizontal, 6).padding(.vertical, 3).background(.black.opacity(0.62), in: Pill()).padding(7)
                         }
                     }
                 VStack(alignment: .leading, spacing: 2) {
@@ -90,12 +90,12 @@ struct PosterShelf: View {
 struct ShelfSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            RoundedRectangle(cornerRadius: 5).fill(Theme.raised).frame(width: 150, height: 20).padding(.horizontal, Theme.gutter)
+            Theme.box(5).fill(Theme.raised).frame(width: 150, height: 20).padding(.horizontal, Theme.gutter)
             HStack(spacing: 14) {
                 ForEach(0..<8, id: \.self) { _ in
                     VStack(alignment: .leading, spacing: 8) {
                         Shimmer().frame(width: 132, height: 198).clipShape(RoundedRectangle(cornerRadius: Theme.corner))
-                        RoundedRectangle(cornerRadius: 4).fill(Theme.raised).frame(width: 96, height: 13)
+                        Theme.box(4).fill(Theme.raised).frame(width: 96, height: 13)
                     }
                 }
             }
@@ -138,7 +138,7 @@ struct ContinueBar: View {
     var body: some View {
         Button(action: play) {
             HStack(spacing: 14) {
-                Artwork(address: model.guide.info(entry.title, entry.nextEpisode)?.image ?? entry.title.banner ?? entry.title.poster).frame(width: 92, height: 58).clipShape(RoundedRectangle(cornerRadius: 16))
+                Artwork(address: model.guide.info(entry.title, entry.nextEpisode)?.image ?? entry.title.banner ?? entry.title.poster).frame(width: 92, height: 58).clipShape(Theme.box(16))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(entry.title.name).font(.subheadline.weight(.bold)).foregroundStyle(Theme.text).lineLimit(1)
                     Text(entry.detail).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1)
@@ -147,11 +147,44 @@ struct ContinueBar: View {
                 Spacer(minLength: 0)
                 Group { if isOpening { ProgressView().tint(.white) } else { Image(systemName: "play.fill").font(.title3) } }.foregroundStyle(Theme.text).frame(width: 34)
             }
-            .padding(9).padding(.trailing, 6).background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 25))
-            .overlay { RoundedRectangle(cornerRadius: 25).stroke(.white.opacity(0.1), lineWidth: 1) }.contentShape(RoundedRectangle(cornerRadius: 25))
+            .padding(9).padding(.trailing, 6).background(.white.opacity(0.09), in: Theme.box(25))
+            .overlay { Theme.box(25).stroke(.white.opacity(0.1), lineWidth: 1) }.contentShape(Theme.box(25))
         }
         .buttonStyle(PressStyle()).accessibilityLabel("Continue \(entry.title.name), \(entry.detail)")
         .task { await PosterColors.shared.learn(entry.title.poster) }
         .task(id: entry.nextEpisode) { await model.guide.load(entry.title, [entry.nextEpisode]) }
     }
+}
+
+/// A show's name the way a film poster would set it: large, with the last part
+/// in italics on its own line when the name is short enough for that.
+struct CinemaTitle: View {
+    let name: String
+
+    /// "Mirror Lake" gives ("Mirror", "Lake"); "Frieren: Beyond Journey's End" breaks at the colon.
+    static func parts(_ name: String) -> (first: String, second: String?) {
+        if let colon = name.firstIndex(of: ":"), name.distance(from: name.startIndex, to: colon) >= 3 {
+            let rest = name[name.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if !rest.isEmpty { return (String(name[..<colon]), rest) }
+        }
+        let words = name.split(separator: " ")
+        guard (2...3).contains(words.count), name.count <= 20, words.last!.count > 2 else { return (name, nil) }
+        return (words.dropLast().joined(separator: " "), String(words.last!))
+    }
+
+    var body: some View {
+        let (first, second) = Self.parts(name)
+        let isPair = second.map { $0.count <= 14 } ?? false
+        VStack(alignment: .leading, spacing: isPair ? -10 : 2) {
+            Text(first).font(.custom(Font.serif, fixedSize: size(first))).tracking(-1).lineLimit(3).minimumScaleFactor(0.55)
+            if let second {
+                Text(second).font(.custom(Font.serifItalic, fixedSize: isPair ? size(first) : 30)).tracking(isPair ? -1 : 0).lineLimit(2).minimumScaleFactor(0.55)
+                    .padding(.leading, isPair && first.count > 3 ? 40 : 0)
+            }
+        }
+        .foregroundStyle(Theme.text).shadow(color: .black.opacity(0.45), radius: 14)
+        .accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityAddTraits(.isHeader)
+    }
+
+    private func size(_ text: String) -> CGFloat { text.count <= 10 ? 66 : text.count <= 18 ? 50 : 40 }
 }

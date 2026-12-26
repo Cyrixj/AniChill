@@ -18,17 +18,17 @@ struct PlayerScreen: View {
     @State private var bounce: (forward: Bool, id: UUID)?
     @State private var isLocked = false
 
-    /// Up and down sets brightness on the left and volume on the right. Holding
-    /// the right side doubles the speed; holding and sliding looks for a place.
+    /// Up and down sets brightness on the left and volume on the right. Holding the
+    /// right side doubles the speed; holding the left and sliding looks for a place.
     private enum Touch: Equatable { case waiting, ignored, level(SystemLevels.Kind), speeding, seeking, comparing }
     @GestureState private var finger: DragGesture.Value?
     @State private var touch: Touch?
     @State private var holdTimer: Task<Void, Never>?
     @State private var lastHold = Date.distantPast
     @State private var touchStart = Date.distantPast
+    @State private var drift: CGFloat = 0
     @State private var splitStart: CGFloat = 0
     @State private var levelStart: (value: Double, offset: CGFloat)?
-    @State private var seekOffset: CGFloat = 0
     @State private var hold: (from: Double, to: Double)?
     @State private var level: (kind: SystemLevels.Kind, value: Double)?
     @State private var showsBoost = false
@@ -136,14 +136,19 @@ struct PlayerScreen: View {
         .gesture(MagnifyGesture().onEnded { value in withAnimation { player.fillsScreen = value.magnification > 1 } })
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($finger) { value, state, _ in state = value })
         .onChange(of: finger) { _, value in if let value { fingerMoved(value) } else { fingerLifted() } }
-        .sensoryFeedback(.impact(weight: .medium), trigger: touch) { _, new in new == .speeding || new == .seeking }
+        .sensoryFeedback(.impact(weight: .medium), trigger: touch) { _, new in new == .seeking }
+        .sensoryFeedback(.impact(weight: .medium), trigger: showsBoost) { _, new in new }
     }
 
     // MARK: One finger on the picture
 
+    /// Milliseconds a finger rests on the right before the speed doubles.
+    static let boostDelay: UInt64 = 70
+
     private func fingerMoved(_ value: DragGesture.Value) {
         let across = value.translation.width, up = -value.translation.height
         let onRight = value.startLocation.x > screen.width / 2
+        drift = max(abs(across), abs(up))
         switch touch {
         case nil:
             guard !isLocked, panel == nil else { touch = .ignored; return }
@@ -153,9 +158,11 @@ struct PlayerScreen: View {
             // While comparing, a resting finger is about to move the line.
             guard !isComparing else { return }
             // Double speed starts almost at once; a slow tap is sorted out on release.
-            let wait: UInt64 = onRight && player.phase == .playing ? 150 : 300
+            let speeds = onRight && player.phase == .playing && !player.isLive
             holdTimer = Task {
-                try? await Task.sleep(nanoseconds: wait * 1_000_000)
+                try? await Task.sleep(nanoseconds: (speeds ? Self.boostDelay : 300) * 1_000_000)
+                // A finger already on its way up or down is after the volume.
+                if speeds, drift > 3 { try? await Task.sleep(nanoseconds: 130_000_000) }
                 guard !Task.isCancelled, touch == .waiting else { return }
                 held(onRight: onRight)
             }
@@ -177,13 +184,10 @@ struct PlayerScreen: View {
             player.levels.set(kind, to: new)
             show(kind, new)
         case .speeding:
-            // Sliding sideways turns the hold into a search for a place.
-            if abs(across) > 40 {
-                player.setBoost(false)
-                seekOffset = across
-                beginSeeking()
-            } else if abs(up) > 24, Date().timeIntervalSince(touchStart) < 0.7 {
+            // Sliding sideways does nothing here: the finger only holds the speed.
+            if abs(up) > 24, abs(up) > abs(across), Date().timeIntervalSince(touchStart) < 0.45 {
                 // A volume swipe that started with a short rest.
+                holdTimer?.cancel()
                 player.setBoost(false)
                 showsBoost = false
                 beginLevel(.volume, up)
@@ -193,7 +197,7 @@ struct PlayerScreen: View {
             guard let from = hold?.from else { return }
             // Across the whole screen is a quarter of the episode, so small moves stay exact.
             let reach = min(600, max(90, player.duration * 0.25))
-            hold = (from, min(max(0, player.duration - 1), max(0, from + (across - seekOffset) / max(1, screen.width) * reach)))
+            hold = (from, min(max(0, player.duration - 1), max(0, from + across / max(1, screen.width) * reach)))
         case .ignored: break
         }
     }
@@ -209,9 +213,13 @@ struct PlayerScreen: View {
         if onRight, player.phase == .playing {
             touch = .speeding
             player.setBoost(true)
-            withAnimation(.easeOut(duration: 0.08)) { showsBoost = true }
+            // The badge waits a moment longer, so a plain tap doesn't flash it.
+            holdTimer = Task {
+                try? await Task.sleep(nanoseconds: 90_000_000)
+                guard !Task.isCancelled, touch == .speeding else { return }
+                withAnimation(.easeOut(duration: 0.08)) { showsBoost = true }
+            }
         } else if player.duration > 0 {
-            seekOffset = 0
             beginSeeking()
         }
     }
@@ -233,7 +241,7 @@ struct PlayerScreen: View {
         touch = nil
         levelStart = nil
         // Shorter than this was a slow tap, which still counts as one.
-        if was == .seeking || (was == .speeding && Date().timeIntervalSince(touchStart) > 0.35) { lastHold = Date() }
+        if was == .seeking || (was == .speeding && Date().timeIntervalSince(touchStart) > 0.25) { lastHold = Date() }
         if was == .speeding { player.setBoost(false) }
         if was == .seeking, let hold, abs(hold.to - hold.from) >= 1 { player.seek(to: hold.to) }
         clearReadouts()
@@ -259,14 +267,14 @@ struct PlayerScreen: View {
             ProgressLine(value: value, tint: tint).frame(width: 130)
             Text("\(Int((value * 100).rounded()))%").font(.subheadline.weight(.bold).monospacedDigit()).frame(width: 48, alignment: .trailing)
         }
-        .padding(.horizontal, 18).frame(height: 46).background(.black.opacity(0.72), in: Capsule())
+        .padding(.horizontal, 18).frame(height: 46).background(.black.opacity(0.72), in: Pill())
         .padding(.top, 18).frame(maxHeight: .infinity, alignment: .top).allowsHitTesting(false)
         .accessibilityElement(children: .ignore).accessibilityLabel("\(kind == .volume ? "Volume" : "Brightness") \(Int((value * 100).rounded()))%").accessibilityIdentifier("level-readout")
     }
 
     private var boostBadge: some View {
         HStack(spacing: 8) { Text("2×").font(.headline.weight(.heavy)); Image(systemName: "forward.fill").font(.subheadline) }
-            .padding(.horizontal, 18).frame(height: 46).background(.black.opacity(0.72), in: Capsule())
+            .padding(.horizontal, 18).frame(height: 46).background(.black.opacity(0.72), in: Pill())
             .padding(.top, 18).frame(maxHeight: .infinity, alignment: .top).allowsHitTesting(false)
             .accessibilityElement(children: .ignore).accessibilityLabel("Double speed").accessibilityIdentifier("boost-badge")
     }
@@ -276,11 +284,11 @@ struct PlayerScreen: View {
         return VStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(clock(to)).font(.system(size: 30, weight: .heavy).width(.expanded).monospacedDigit())
-                Text((change < 0 ? "−" : "+") + clock(Double(abs(change)))).font(.headline.monospacedDigit()).foregroundStyle(tint)
+                Text((change < 0 ? "−" : "+") + clock(Double(abs(change)))).font(.headline.monospacedDigit()).foregroundStyle(Theme.link(tint))
             }
             ProgressLine(value: player.duration > 0 ? to / player.duration : 0, tint: tint).frame(width: 220)
         }
-        .padding(.horizontal, 24).padding(.vertical, 16).background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 24))
+        .padding(.horizontal, 24).padding(.vertical, 16).background(.black.opacity(0.72), in: Theme.box(24))
         .allowsHitTesting(false).accessibilityElement(children: .combine).accessibilityIdentifier("hold-readout")
     }
 
@@ -351,7 +359,7 @@ struct PlayerScreen: View {
 
     private var compareDone: some View {
         Button("Done") { withAnimation { player.comparesPicture = false } }
-            .font(.subheadline.weight(.bold)).foregroundStyle(Theme.ink).padding(.horizontal, 20).frame(height: 44).background(.white, in: Capsule())
+            .font(.subheadline.weight(.bold)).foregroundStyle(Theme.ink).padding(.horizontal, 20).frame(height: 44).background(.white, in: Pill())
             .buttonStyle(PressStyle()).accessibilityIdentifier("compare-done")
             .position(x: min(screen.width, picture.maxX) - 58, y: max(picture.minY + 38, usesBars ? 0 : 130)).ignoresSafeArea()
     }
@@ -379,7 +387,7 @@ struct PlayerScreen: View {
 
     private func failure(_ reason: String) -> some View {
         VStack(spacing: 18) {
-            Image(systemName: "play.slash").font(.system(size: 38, weight: .light)).foregroundStyle(tint)
+            Image(systemName: "play.slash").font(.system(size: 38, weight: .light)).foregroundStyle(Theme.link(tint))
             Text(reason).font(.headline).multilineTextAlignment(.center).frame(maxWidth: 440)
             HStack(spacing: 12) {
                 Button("Try again") { player.retry() }.buttonStyle(MainButtonStyle(tint: tint))
@@ -413,10 +421,10 @@ struct PlayerScreen: View {
 
     private var topBar: some View {
         HStack(spacing: 14) {
-            Button { player.close() } label: { Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).frame(width: 48, height: 48).glass(in: Circle(), interactive: true).contentShape(Circle()) }
+            Button { player.close() } label: { Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).frame(width: 48, height: 48).glass(in: Pill(), interactive: true).contentShape(Pill()) }
                 .buttonStyle(PressStyle()).accessibilityLabel("Close").accessibilityIdentifier("player-close")
             VStack(alignment: .leading, spacing: 2) {
-                Text(player.item?.heading ?? "").font(.system(.headline, weight: .bold).width(.expanded)).lineLimit(1)
+                Text(player.item?.heading ?? "").font(.heading(.headline)).lineLimit(1)
                 Text(player.item.map(model.line) ?? "").font(.footnote).foregroundStyle(.white.opacity(0.82)).lineLimit(1).accessibilityIdentifier("player-episode")
             }
             .shadow(color: .black.opacity(0.5), radius: 4)
@@ -434,7 +442,7 @@ struct PlayerScreen: View {
     /// Saves the episode that is playing, then shows how far it is.
     @ViewBuilder private var downloadButton: some View {
         if player.isOffline {
-            Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(tint).frame(width: 46, height: 46).accessibilityLabel("Playing the downloaded episode")
+            Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(Theme.link(tint)).frame(width: 46, height: 46).accessibilityLabel("Playing the downloaded episode")
         } else if let item = player.item, !player.isLive {
             DownloadBadge(record: downloads.record(titleKey: item.title.key, episode: item.episode.number, audio: item.audio.rawValue), tint: tint, idle: .white) {
                 model.download(item.title, [item.episode], module: item.moduleId, itemRef: item.itemRef, audio: item.audio)
@@ -451,7 +459,7 @@ struct PlayerScreen: View {
             if !player.isLive { control("gobackward.\(settings.seekStep)", "Back \(settings.seekStep) seconds", size: 30) { player.seek(by: -Double(settings.seekStep)); keepControls() } }
             Button { player.togglePlay(); keepControls() } label: {
                 Image(systemName: player.phase == .playing ? "pause.fill" : player.phase == .finished ? "arrow.counterclockwise" : "play.fill").font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(Theme.ink).contentTransition(.symbolEffect(.replace)).frame(width: 86, height: 86).background(tint, in: Circle())
+                    .foregroundStyle(Theme.onTint).contentTransition(.symbolEffect(.replace)).frame(width: 86, height: 86).background(tint, in: Circle())
             }
             .buttonStyle(PressStyle()).accessibilityLabel(player.phase == .playing ? "Pause" : "Play").accessibilityIdentifier("player-toggle")
             if !player.isLive { control("goforward.\(settings.seekStep)", "Forward \(settings.seekStep) seconds", size: 30) { player.seek(by: Double(settings.seekStep)); keepControls() } }
@@ -484,7 +492,7 @@ struct PlayerScreen: View {
             }
         }
         .padding(.leading, 20).padding(.trailing, 10).padding(.top, 10).padding(.bottom, 2)
-        .glass(in: RoundedRectangle(cornerRadius: 28), tint: Color(hex: 0x1C182A).opacity(0.55))
+        .glass(in: Theme.box(28), tint: Color(hex: 0x1C182A).opacity(0.55))
     }
 
     private var choices: some View {
@@ -503,9 +511,9 @@ struct PlayerScreen: View {
             GeometryReader { proxy in
                 let length = max(player.duration, 0.1), shown = player.duration > 0 ? (scrub ?? player.position) / length : 0
                 ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.22)).frame(height: scrub == nil ? 6 : 9)
-                    Capsule().fill(.white.opacity(0.35)).frame(width: proxy.size.width * min(1, player.buffered / length), height: scrub == nil ? 6 : 9)
-                    Capsule().fill(tint).frame(width: proxy.size.width * min(1, max(0, shown)), height: scrub == nil ? 6 : 9)
+                    Pill().fill(.white.opacity(0.22)).frame(height: scrub == nil ? 6 : 9)
+                    Pill().fill(.white.opacity(0.35)).frame(width: proxy.size.width * min(1, player.buffered / length), height: scrub == nil ? 6 : 9)
+                    Pill().fill(tint).frame(width: proxy.size.width * min(1, max(0, shown)), height: scrub == nil ? 6 : 9)
                     Circle().fill(.white).frame(width: scrub == nil ? 17 : 22).offset(x: proxy.size.width * min(1, max(0, shown)) - (scrub == nil ? 8.5 : 11))
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
@@ -550,7 +558,7 @@ struct PlayerScreen: View {
         ZStack {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(player.item?.heading ?? "").font(.system(.subheadline, weight: .bold).width(.expanded)).lineLimit(1)
+                    Text(player.item?.heading ?? "").font(.heading(.subheadline)).lineLimit(1)
                     Text(player.item.map(model.line) ?? "").font(.footnote).foregroundStyle(.white.opacity(0.88)).lineLimit(1).accessibilityIdentifier("player-episode")
                 }
                 .shadow(color: .black.opacity(0.7), radius: 5)
@@ -604,7 +612,7 @@ struct PlayerScreen: View {
             Spacer(minLength: 0)
             Button { player.togglePlay(); keepControls() } label: {
                 Image(systemName: player.phase == .playing ? "pause.fill" : player.phase == .finished ? "arrow.counterclockwise" : "play.fill").font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(Theme.ink).contentTransition(.symbolEffect(.replace)).frame(width: 62, height: 62).background(tint, in: Circle())
+                    .foregroundStyle(Theme.onTint).contentTransition(.symbolEffect(.replace)).frame(width: 62, height: 62).background(tint, in: Circle())
             }
             .buttonStyle(PressStyle()).disabled(player.phase.isBusy).opacity(player.phase.isBusy ? 0.5 : 1)
             .accessibilityLabel(player.phase == .playing ? "Pause" : "Play").accessibilityIdentifier("player-toggle")
@@ -635,9 +643,11 @@ struct PlayerScreen: View {
                     Rectangle().fill(.white.opacity(0.4)).frame(width: proxy.size.width * min(1, player.buffered / length))
                     Rectangle().fill(tint).frame(width: proxy.size.width * shown)
                 }
-                .frame(height: scrub == nil ? 6 : 14).clipShape(Capsule()).shadow(color: .black.opacity(0.6), radius: 3).padding(.bottom, scrub == nil ? 14 : 10)
+                .frame(height: scrub == nil ? (Theme.isCinema ? 2 : 6) : 14).clipShape(Pill())
+                .overlay(alignment: .leading) { if Theme.isCinema, scrub == nil { Circle().fill(.white).frame(width: 12, height: 12).offset(x: proxy.size.width * shown - 6) } }
+                .shadow(color: .black.opacity(0.6), radius: 3).padding(.bottom, scrub == nil ? (Theme.isCinema ? 16 : 14) : 10)
                 if let scrub {
-                    Text(clock(scrub)).font(.title3.weight(.bold).monospacedDigit()).padding(.horizontal, 12).padding(.vertical, 6).background(.black.opacity(0.75), in: Capsule())
+                    Text(clock(scrub)).font(.title3.weight(.bold).monospacedDigit()).padding(.horizontal, 12).padding(.vertical, 6).background(.black.opacity(0.75), in: Pill())
                         .fixedSize().frame(width: 100).offset(x: min(proxy.size.width - 100, max(0, proxy.size.width * shown - 50)), y: -36)
                 }
             }
@@ -733,7 +743,7 @@ private struct PlayerPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(name).font(.system(.headline, weight: .bold).width(.expanded)).accessibilityAddTraits(.isHeader)
+                Text(name).font(.heading(.headline)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark").font(.subheadline.weight(.bold)).frame(width: 44, height: 44).background(.white.opacity(0.11), in: Circle()) }
                     .buttonStyle(PressStyle()).accessibilityLabel("Close options").accessibilityIdentifier("panel-close")
@@ -755,9 +765,9 @@ private struct PlayerPanel: View {
             }
         }
         .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 6)
-        .background { RoundedRectangle(cornerRadius: 32).fill(.ultraThinMaterial).overlay { RoundedRectangle(cornerRadius: 32).fill(Color(hex: 0x14111F).opacity(0.72)) } }
-        .overlay { RoundedRectangle(cornerRadius: 32).stroke(.white.opacity(0.14), lineWidth: 1) }
-        .clipShape(RoundedRectangle(cornerRadius: 32))
+        .background { Theme.box(32).fill(.ultraThinMaterial).overlay { Theme.box(32).fill(Theme.isCinema ? Color.black.opacity(0.86) : Color(hex: 0x14111F).opacity(0.72)) } }
+        .overlay { Theme.box(32).stroke(.white.opacity(0.14), lineWidth: 1) }
+        .clipShape(Theme.box(32))
         .fileImporter(isPresented: $showsFile, allowedContentTypes: [.item]) { if case .success(let url) = $0 { player.addSubtitle(file: url) } }
         .task { if kind == .episodes { await loadEpisodes() } }
     }
@@ -770,11 +780,11 @@ private struct PlayerPanel: View {
         Button(action: action) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.subheadline.weight(isOn ? .bold : .medium)).foregroundStyle(isOn ? tint : Theme.text).multilineTextAlignment(.leading)
+                    Text(name).font(.subheadline.weight(isOn ? .bold : .medium)).foregroundStyle(isOn ? Theme.link(tint) : Theme.text).multilineTextAlignment(.leading)
                     if let detail { Text(detail).font(.caption).foregroundStyle(Theme.muted) }
                 }
                 Spacer()
-                if isOn { Image(systemName: "checkmark").font(.subheadline.weight(.bold)).foregroundStyle(tint) }
+                if isOn { Image(systemName: "checkmark").font(.subheadline.weight(.bold)).foregroundStyle(Theme.link(tint)) }
             }
             .frame(minHeight: 47).contentShape(Rectangle())
             .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
@@ -783,7 +793,9 @@ private struct PlayerPanel: View {
     }
 
     @ViewBuilder private var more: some View {
-        option("Enhance picture", detail: "Sharper lines. Best below 1080p", isOn: player.isEnhancing) { player.setEnhanced(!player.isEnhancing) }.accessibilityIdentifier("player-enhance")
+        heading("Enhance picture")
+        PillPicker(name: "Enhance picture", options: EnhanceLevel.allCases.map { ($0, $0.label) }, selection: player.enhanceLevel) { player.setEnhance($0) }.padding(.vertical, 6)
+        Text(player.enhanceLevel == .strong ? "Redraws lines and adds depth. Uses more battery." : "Sharper, darker lines. Works best below 1080p.").font(.caption).foregroundStyle(Theme.muted).padding(.bottom, 8)
         if player.isEnhancing {
             option("Compare", detail: "Slide to see before and after", isOn: player.comparesPicture) { player.comparesPicture.toggle(); close() }.accessibilityIdentifier("player-compare")
         }
@@ -848,7 +860,7 @@ private struct PlayerPanel: View {
             }
             .padding(.vertical, 8)
         }
-        Button { showsFile = true } label: { Label("Open a subtitle file", systemImage: "folder").font(.subheadline.weight(.semibold)).foregroundStyle(tint).frame(minHeight: 47) }.buttonStyle(PressStyle())
+        Button { showsFile = true } label: { Label("Open a subtitle file", systemImage: "folder").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.link(tint)).frame(minHeight: 47) }.buttonStyle(PressStyle())
     }
 
     private func nudge(_ symbol: String, _ label: String, _ step: Double) -> some View {
@@ -893,10 +905,10 @@ private struct PlayerPanel: View {
         let name = EpisodeInfo.realName(episode.title), isOn = source.ref == player.item?.episode.ref
         return Button(action: action) {
             HStack(spacing: 12) {
-                EpisodePicture(title: title, episode: episode, tint: tint, numberSize: 19).frame(width: 84, height: 48).clipShape(RoundedRectangle(cornerRadius: 11))
-                    .overlay { if isOn { RoundedRectangle(cornerRadius: 11).stroke(tint, lineWidth: 2) } }
+                EpisodePicture(title: title, episode: episode, tint: tint, numberSize: 19).frame(width: 84, height: 48).clipShape(Theme.box(11))
+                    .overlay { if isOn { Theme.box(11).stroke(tint, lineWidth: 2) } }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name ?? "Episode \(episode.label)").font(.subheadline.weight(isOn ? .bold : .medium)).foregroundStyle(isOn ? tint : Theme.text).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(name ?? "Episode \(episode.label)").font(.subheadline.weight(isOn ? .bold : .medium)).foregroundStyle(isOn ? Theme.link(tint) : Theme.text).lineLimit(2).multilineTextAlignment(.leading)
                     if name != nil { Text("Episode \(episode.label)").font(.caption).foregroundStyle(Theme.muted) }
                 }
                 Spacer(minLength: 0)
@@ -904,6 +916,13 @@ private struct PlayerPanel: View {
             .padding(.vertical, 6).contentShape(Rectangle())
         }
         .buttonStyle(PressStyle()).accessibilityAddTraits(isOn ? .isSelected : [])
+        .contextMenu {
+            if let item = player.item {
+                EpisodeActions(isStarted: false, record: downloads.record(titleKey: item.title.key, episode: source.number, audio: item.audio.rawValue), play: action,
+                               download: { model.download(item.title, [source], module: item.moduleId, itemRef: item.itemRef, audio: item.audio); player.show(notice: "Added to downloads") },
+                               delete: { downloads.remove($0) })
+            }
+        }
     }
 
     private func loadEpisodes() async {

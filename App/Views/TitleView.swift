@@ -55,7 +55,7 @@ struct TitleView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { Task { isFavorite = await model.toggle(.favorites, title) } } label: {
-                    Image(systemName: isFavorite ? "heart.fill" : "heart").contentTransition(.symbolEffect(.replace)).foregroundStyle(isFavorite ? tint : Theme.text)
+                    Image(systemName: isFavorite ? "heart.fill" : "heart").contentTransition(.symbolEffect(.replace)).foregroundStyle(isFavorite ? Theme.link(tint) : Theme.text)
                 }
                 .accessibilityLabel(isFavorite ? "Remove from favorites" : "Add to favorites")
             }
@@ -84,19 +84,19 @@ struct TitleView: View {
 
     /// The cover melts into the page instead of ending at an edge.
     private var header: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: Theme.isCinema ? .leading : .center, spacing: 8) {
             Artwork(address: isWide ? (title.banner ?? title.poster) : (title.poster ?? title.banner))
                 .containerRelativeFrame(.vertical) { height, _ in isWide ? min(520, height * 0.5) : min(430, height * 0.46) }
                 .overlay { LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.35)) }
                 .mask { LinearGradient(stops: [.init(color: .black, location: 0.5), .init(color: .black.opacity(0.55), location: 0.74), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
-            VStack(spacing: 8) {
+            VStack(alignment: Theme.isCinema ? .leading : .center, spacing: 8) {
                 Text(title.name).font(.display(isWide ? 44 : 32)).lineLimit(4).minimumScaleFactor(0.6).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 Text(factLine).font(.subheadline).foregroundStyle(Theme.muted)
                 if let at = title.nextAirsAt, at > .now {
-                    Text("Next episode airs \(at.formatted(.relative(presentation: .named)))").font(.subheadline.weight(.semibold)).foregroundStyle(tint)
+                    Text("Next episode airs \(at.formatted(.relative(presentation: .named)))").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.link(tint))
                 }
             }
-            .multilineTextAlignment(.center).shadow(color: .black.opacity(0.35), radius: 10).padding(.horizontal, Theme.gutter).padding(.top, -104)
+            .multilineTextAlignment(Theme.isCinema ? .leading : .center).shadow(color: .black.opacity(0.35), radius: 10).padding(.horizontal, Theme.gutter).padding(.top, -104)
         }
         .frame(maxWidth: .infinity)
     }
@@ -153,7 +153,7 @@ struct TitleView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(summary).font(.subheadline).foregroundStyle(Theme.text.opacity(0.85)).lineSpacing(4).lineLimit(showsSummary ? nil : 3)
             if summary.count > 140 {
-                Button(showsSummary ? "Less" : "More") { withAnimation { showsSummary.toggle() } }.font(.subheadline.weight(.bold)).foregroundStyle(tint).frame(minHeight: 32)
+                Button(showsSummary ? "Less" : "More") { withAnimation { showsSummary.toggle() } }.font(.subheadline.weight(.bold)).foregroundStyle(Theme.link(tint)).frame(minHeight: 32)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -471,12 +471,12 @@ private struct EpisodeSection: View {
 
     private func sourceLabel(_ name: String, opens: Bool) -> some View {
         HStack(spacing: 10) {
-            if picker.isBusy { ProgressView().controlSize(.small).tint(tint) } else { Image(systemName: "square.stack.3d.up").foregroundStyle(tint) }
+            if picker.isBusy { ProgressView().controlSize(.small).tint(tint) } else { Image(systemName: "square.stack.3d.up").foregroundStyle(Theme.link(tint)) }
             Text(name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if opens { Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Theme.muted) }
         }
         .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).padding(.horizontal, 16).frame(height: 46)
-        .background(.white.opacity(0.1), in: Capsule()).overlay { Capsule().stroke(.white.opacity(0.12), lineWidth: 1) }.contentShape(Capsule())
+        .background(.white.opacity(0.1), in: Pill()).overlay { Pill().stroke(.white.opacity(0.12), lineWidth: 1) }.contentShape(Pill())
     }
 
     private func standing(_ module: InstalledModule) -> String {
@@ -572,7 +572,7 @@ struct EpisodeRow: View {
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(6)
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 15))
+                    .clipShape(Theme.box(15))
                     VStack(alignment: .leading, spacing: 4) {
                         Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(progress?.watched == true ? Theme.muted : Theme.text).lineLimit(2).multilineTextAlignment(.leading)
                         Text(status).font(.caption).foregroundStyle(Theme.muted)
@@ -585,23 +585,64 @@ struct EpisodeRow: View {
             .buttonStyle(PressStyle())
             .accessibilityIdentifier("episode-\(episode.label)")
             if selecting {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle").font(.title2).foregroundStyle(isSelected ? tint : Theme.faint).accessibilityHidden(true)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle").font(.title2).foregroundStyle(isSelected ? Theme.link(tint) : Theme.faint).accessibilityHidden(true)
             } else {
                 DownloadBadge(record: downloads.record(titleKey: title.key, episode: episode.number), tint: tint, start: download)
             }
         }
         .padding(.vertical, 8).padding(.leading, 8)
-        .background(.white.opacity(isNext && !selecting ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 23))
+        .background(.white.opacity(isNext && !selecting ? 0.1 : 0), in: Theme.box(23))
+        .overlay(alignment: .bottom) { if Theme.isCinema, !isNext { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 8) } }
         .contextMenu {
-            Button(progress?.watched == true ? "Mark as not watched" : "Mark as watched", systemImage: progress?.watched == true ? "eye.slash" : "eye") {
-                Task { await model.setWatched(progress?.watched != true, title: title, episodes: [episode.number]) }
+            if !selecting {
+                EpisodeActions(isStarted: !(progress?.watched ?? false) && (progress?.fraction ?? 0) > 0.01, record: downloads.record(titleKey: title.key, episode: episode.number),
+                               play: open, download: download, delete: { downloads.remove($0) })
+                Button(progress?.watched == true ? "Mark as not watched" : "Mark as watched", systemImage: progress?.watched == true ? "eye.slash" : "eye") {
+                    Task { await model.setWatched(progress?.watched != true, title: title, episodes: [episode.number]) }
+                }
             }
-            Button("Download", systemImage: "arrow.down.circle", action: download)
-        } preview: { preview }
+        } preview: { EpisodePreview(title: title, episode: episode, info: info, tint: tint) }
     }
 
-    /// Holding a row shows what the episode is about.
-    private var preview: some View {
+    private var status: String {
+        var parts: [String] = []
+        if title.format != "MOVIE", name != "Episode \(episode.label)" { parts.append("Episode \(episode.label)") }
+        if let progress, !progress.watched, progress.duration > 0, progress.fraction > 0.01 {
+            parts.append("\(max(1, Int((progress.duration - progress.position) / 60))) min left")
+        } else {
+            parts.append([episode.hasSub ? "Sub" : nil, episode.hasDub ? "Dub" : nil].compactMap { $0 }.joined(separator: " and "))
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
+/// Play and Download, for the menu that opens when an episode is held. It gets
+/// everything handed in, because a menu lives outside the page's environment.
+struct EpisodeActions: View {
+    let isStarted: Bool
+    let record: DownloadRecord?
+    let play: () -> Void
+    let download: () -> Void
+    let delete: (String) -> Void
+
+    var body: some View {
+        Button(isStarted ? "Continue" : "Play", systemImage: "play.fill", action: play)
+        if let record {
+            Button(record.state == .finished ? "Delete download" : "Cancel download", systemImage: record.state == .finished ? "trash" : "xmark.circle", role: .destructive) { delete(record.id) }
+        } else { Button("Download", systemImage: "arrow.down.circle", action: download) }
+    }
+}
+
+/// Holding an episode shows what it is about.
+struct EpisodePreview: View {
+    let title: Title
+    let episode: SourceEpisode
+    let info: EpisodeInfo?
+    let tint: Color
+
+    private var name: String { EpisodeInfo.realName(episode.title) ?? (title.format == "MOVIE" ? title.name : "Episode \(episode.label)") }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             EpisodePicture(title: title, episode: episode, tint: tint, numberSize: 60).frame(width: 330, height: 186)
             VStack(alignment: .leading, spacing: 6) {
@@ -619,17 +660,6 @@ struct EpisodeRow: View {
         var style = Date.FormatStyle(date: .long, time: .omitted)
         style.timeZone = .gmt
         return (date > .now ? "airs " : "aired ") + date.formatted(style)
-    }
-
-    private var status: String {
-        var parts: [String] = []
-        if title.format != "MOVIE", name != "Episode \(episode.label)" { parts.append("Episode \(episode.label)") }
-        if let progress, !progress.watched, progress.duration > 0, progress.fraction > 0.01 {
-            parts.append("\(max(1, Int((progress.duration - progress.position) / 60))) min left")
-        } else {
-            parts.append([episode.hasSub ? "Sub" : nil, episode.hasDub ? "Dub" : nil].compactMap { $0 }.joined(separator: " and "))
-        }
-        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
@@ -683,7 +713,7 @@ struct DownloadBadge: View {
 
     @ViewBuilder private func icon(_ record: DownloadRecord) -> some View {
         switch record.state {
-        case .finished: Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(tint)
+        case .finished: Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(Theme.link(tint))
         case .failed: Image(systemName: "exclamationmark.circle.fill").font(.title3).foregroundStyle(Theme.warning)
         case .paused: Image(systemName: "pause.circle").font(.title3).foregroundStyle(Theme.muted)
         default:
@@ -724,7 +754,7 @@ struct MatchPicker: View {
                 ForEach(items) { item in
                     Button { choose(item); dismiss() } label: {
                         HStack(spacing: 14) {
-                            Artwork(address: item.image).frame(width: 46, height: 68).clipShape(RoundedRectangle(cornerRadius: 7))
+                            Artwork(address: item.image).frame(width: 46, height: 68).clipShape(Theme.box(7))
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.title).font(.headline).foregroundStyle(Theme.text)
                                 if let year = item.year { Text(String(year)).font(.caption).foregroundStyle(Theme.muted) }

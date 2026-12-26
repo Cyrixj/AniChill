@@ -68,7 +68,7 @@ final class PlayerTests: XCTestCase {
     }
 
     func testEnhancedPicture() async throws {
-        settings.enhancePicture = true
+        settings.enhanceLevel = .light
         settings.streamQuality = .height(360)
         // The picture needs a place on screen before it is drawn.
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
@@ -80,7 +80,12 @@ final class PlayerTests: XCTestCase {
         try await wait("enhanced frames") { player.isEnhancing && player.enhancer.framesDrawn > 30 && !player.enhancer.layer.isHidden }
         print("MEASURED enhance \(player.enhancer.averageCost * 1000) ms at \(player.enhancer.layer.drawableSize)")
         try await wait("captions from the stream") { player.caption != nil }
-        player.setEnhanced(false)
+        player.setEnhance(.strong)
+        try await wait("the anime networks") { player.enhancer.isAtFullStrength }
+        let drawn = player.enhancer.framesDrawn
+        try await wait("frames at full strength") { player.enhancer.framesDrawn > drawn + 20 }
+        print("MEASURED enhance strong \(player.enhancer.averageCost * 1000) ms at \(player.enhancer.layer.drawableSize)")
+        player.setEnhance(.off)
         XCTAssertTrue(player.enhancer.layer.isHidden)
         XCTAssertFalse(player.isEnhancing)
         let position = player.position
@@ -90,6 +95,7 @@ final class PlayerTests: XCTestCase {
     /// Flat colours must come out as they went in; an edge must get steeper.
     func testFilterKeepsColours() throws {
         let filter = try XCTUnwrap(PictureFilter())
+        filter.use(try XCTUnwrap(PictureFilter.makeNetworks(filter.device), "the anime networks compile"))
         var made: CVPixelBuffer?
         CVPixelBufferCreate(nil, 64, 36, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [kCVPixelBufferMetalCompatibilityKey: true, kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
         let frame = try XCTUnwrap(made)
@@ -102,13 +108,47 @@ final class PlayerTests: XCTestCase {
         CVPixelBufferUnlockBaseAddress(frame, [])
         let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 128, height: 72, mipmapped: false)
         description.usage = [.renderTarget, .shaderRead]
-        let target = try XCTUnwrap(filter.device.makeTexture(descriptor: description)), buffer = try XCTUnwrap(filter.queue.makeCommandBuffer())
-        XCTAssertTrue(filter.draw(frame, into: target, split: 0, buffer: buffer))
-        buffer.commit()
-        buffer.waitUntilCompleted()
-        var pixel = [UInt8](repeating: 0, count: 4)
-        target.getBytes(&pixel, bytesPerRow: 512, from: MTLRegionMake2D(64, 36, 1, 1), mipmapLevel: 0)
-        XCTAssertLessThan(pixel[0], 6); XCTAssertLessThan(pixel[1], 6); XCTAssertGreaterThan(pixel[2], 249)
+        for level in [EnhanceLevel.light, .strong] {
+            let target = try XCTUnwrap(filter.device.makeTexture(descriptor: description)), buffer = try XCTUnwrap(filter.queue.makeCommandBuffer())
+            XCTAssertTrue(filter.draw(frame, into: target, level: level, split: 0, buffer: buffer))
+            buffer.commit()
+            buffer.waitUntilCompleted()
+            XCTAssertNil(buffer.error)
+            var pixel = [UInt8](repeating: 0, count: 4)
+            target.getBytes(&pixel, bytesPerRow: 512, from: MTLRegionMake2D(64, 36, 1, 1), mipmapLevel: 0)
+            XCTAssertLessThan(pixel[0], 8, "\(level)"); XCTAssertLessThan(pixel[1], 8, "\(level)"); XCTAssertGreaterThan(pixel[2], 247, "\(level)")
+        }
+    }
+
+    /// Strong has to be visibly stronger: the step across a soft grey edge grows with each level.
+    func testStrongerLevelsMakeSteeperEdges() throws {
+        let filter = try XCTUnwrap(PictureFilter())
+        filter.use(try XCTUnwrap(PictureFilter.makeNetworks(filter.device)))
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 64, 36, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [kCVPixelBufferMetalCompatibilityKey: true, kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
+        let frame = try XCTUnwrap(made)
+        CVPixelBufferLockBaseAddress(frame, [])
+        let light = CVPixelBufferGetBaseAddressOfPlane(frame, 0)!.assumingMemoryBound(to: UInt8.self), color = CVPixelBufferGetBaseAddressOfPlane(frame, 1)!.assumingMemoryBound(to: UInt8.self)
+        let ramp: [Int: UInt8] = [30: 172, 31: 148, 32: 108, 33: 84]
+        for y in 0..<36 { for x in 0..<64 { light[y * CVPixelBufferGetBytesPerRowOfPlane(frame, 0) + x] = x < 30 ? 180 : ramp[x] ?? 76 } }
+        for y in 0..<18 { for x in 0..<64 { color[y * CVPixelBufferGetBytesPerRowOfPlane(frame, 1) + x] = 128 } }
+        CVPixelBufferUnlockBaseAddress(frame, [])
+        let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 128, height: 72, mipmapped: false)
+        description.usage = [.renderTarget, .shaderRead]
+        func steepest(_ level: EnhanceLevel, split: Float) throws -> Int {
+            let target = try XCTUnwrap(filter.device.makeTexture(descriptor: description)), buffer = try XCTUnwrap(filter.queue.makeCommandBuffer())
+            XCTAssertTrue(filter.draw(frame, into: target, level: level, split: split, buffer: buffer))
+            buffer.commit()
+            buffer.waitUntilCompleted()
+            var row = [UInt8](repeating: 0, count: 512)
+            target.getBytes(&row, bytesPerRow: 512, from: MTLRegionMake2D(0, 36, 128, 1), mipmapLevel: 0)
+            return (50..<78).map { abs(Int(row[$0 * 4 + 1]) - Int(row[($0 + 1) * 4 + 1])) }.max() ?? 0
+        }
+        // The untouched side of a comparison is the original picture.
+        let plain = try steepest(.light, split: 0.95), soft = try steepest(.light, split: 0), strong = try steepest(.strong, split: 0)
+        print("MEASURED edge plain \(plain), light \(soft), strong \(strong)")
+        XCTAssertGreaterThan(soft, plain)
+        XCTAssertGreaterThan(strong, soft)
     }
 
     func testSubtitleChoiceIsRemembered() async throws {

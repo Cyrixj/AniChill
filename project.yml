@@ -7,8 +7,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.7.0"
-    CURRENT_PROJECT_VERSION: "170"
+    MARKETING_VERSION: "1.8.0"
+    CURRENT_PROJECT_VERSION: "180"
     SWIFT_STRICT_CONCURRENCY: minimal
 targets:
   AniChill:
@@ -30,6 +30,7 @@ targets:
         UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
         UIBackgroundModes: [audio]
         UIFileSharingEnabled: false
+        UIAppFonts: [BodoniModa-Display.ttf, BodoniModa-DisplayItalic.ttf]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Some video servers have no TLS. Module requests are still limited to

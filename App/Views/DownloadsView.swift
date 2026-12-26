@@ -17,11 +17,11 @@ struct DownloadsCard: View {
     var body: some View {
         HStack(spacing: 16) {
             if posters.isEmpty {
-                Image(systemName: "arrow.down.to.line").font(.title2.weight(.semibold)).foregroundStyle(Theme.accent)
-                    .frame(width: 62, height: 62).background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 18))
+                Image(systemName: "arrow.down.to.line").font(.title2.weight(.semibold)).foregroundStyle(Theme.mark)
+                    .frame(width: 62, height: 62).background(Theme.accent.opacity(0.14), in: Theme.box(18))
             } else { PosterFan(posters: posters).frame(width: 82, height: 74) }
             VStack(alignment: .leading, spacing: 4) {
-                Text("Downloads").font(.system(.headline, weight: .bold).width(.expanded))
+                Text("Downloads").font(.heading(.headline))
                 Text(line).font(.footnote).foregroundStyle(Theme.muted).lineLimit(2)
                 if let progress = downloads.overallProgress { ProgressLine(value: progress, tint: tint).padding(.top, 5) }
             }
@@ -30,10 +30,10 @@ struct DownloadsCard: View {
         }
         .foregroundStyle(Theme.text).padding(14).padding(.trailing, 6)
         .background {
-            RoundedRectangle(cornerRadius: 26).fill(LinearGradient(colors: [tint.opacity(posters.isEmpty ? 0 : 0.2), .white.opacity(0.06)], startPoint: .leading, endPoint: .trailing))
+            Theme.box(26).fill(LinearGradient(colors: [tint.opacity(posters.isEmpty ? 0 : 0.2), .white.opacity(0.06)], startPoint: .leading, endPoint: .trailing))
         }
-        .overlay { RoundedRectangle(cornerRadius: 26).stroke(.white.opacity(0.1), lineWidth: 1) }
-        .contentShape(RoundedRectangle(cornerRadius: 26))
+        .overlay { Theme.box(26).stroke(.white.opacity(0.1), lineWidth: 1) }
+        .contentShape(Theme.box(26))
         .task(id: posters.first) { await PosterColors.shared.learn(posters.first) }
     }
 
@@ -55,8 +55,8 @@ private struct PosterFan: View {
     var body: some View {
         ZStack {
             ForEach(Array(posters.enumerated().reversed()), id: \.offset) { index, poster in
-                Artwork(address: poster).frame(width: 50, height: 72).clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay { RoundedRectangle(cornerRadius: 10).stroke(.black.opacity(0.35), lineWidth: 1) }
+                Artwork(address: poster).frame(width: 50, height: 72).clipShape(Theme.box(10))
+                    .overlay { Theme.box(10).stroke(.black.opacity(0.35), lineWidth: 1) }
                     .shadow(color: .black.opacity(0.4), radius: 5, x: 2)
                     .rotationEffect(.degrees(Double(index) * 7)).offset(x: CGFloat(index) * 14)
             }
@@ -120,8 +120,8 @@ struct DownloadsView: View {
             }
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.1))
-                    Capsule().fill(Theme.accent).frame(width: max(8, proxy.size.width * min(1, share)))
+                    Pill().fill(.white.opacity(0.1))
+                    Pill().fill(Theme.accent).frame(width: max(8, proxy.size.width * min(1, share)))
                 }
             }
             .frame(height: 8)
@@ -132,8 +132,8 @@ struct DownloadsView: View {
             }
             .font(.caption.weight(.medium)).foregroundStyle(Theme.muted)
         }
-        .padding(20).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 26))
-        .overlay { RoundedRectangle(cornerRadius: 26).stroke(.white.opacity(0.1), lineWidth: 1) }
+        .padding(20).background(.white.opacity(0.06), in: Theme.box(26))
+        .overlay { Theme.box(26).stroke(.white.opacity(0.1), lineWidth: 1) }
         .accessibilityElement(children: .combine)
     }
 
@@ -144,7 +144,7 @@ struct DownloadsView: View {
                 Spacer()
                 let running = downloads.active.contains { $0.state.isPending }
                 Button(running ? "Pause all" : "Resume all") { running ? downloads.pauseAll() : downloads.resumeAll() }
-                    .font(.subheadline.weight(.bold)).padding(.horizontal, 14).frame(height: 36).background(.white.opacity(0.1), in: Capsule())
+                    .font(.subheadline.weight(.bold)).padding(.horizontal, 14).frame(height: 36).background(.white.opacity(0.1), in: Pill())
             }
             VStack(spacing: 0) {
                 ForEach(downloads.active) { record in
@@ -153,7 +153,7 @@ struct DownloadsView: View {
                 }
             }
             .padding(.vertical, 4).padding(.horizontal, 12)
-            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 26))
+            .background(.white.opacity(0.06), in: Theme.box(26))
         }
     }
 }
@@ -180,8 +180,8 @@ private struct ActiveRow: View {
     var body: some View {
         HStack(spacing: 14) {
             EpisodePicture(title: record.asTitle, episode: record.asEpisode, tint: tint, numberSize: 22)
-                .frame(width: 96, height: 56).clipShape(RoundedRectangle(cornerRadius: 13))
-                .overlay { if record.state != .downloading { RoundedRectangle(cornerRadius: 13).fill(.black.opacity(0.35)) } }
+                .frame(width: 96, height: 56).clipShape(Theme.box(13))
+                .overlay { if record.state != .downloading { Theme.box(13).fill(.black.opacity(0.35)) } }
             VStack(alignment: .leading, spacing: 4) {
                 Text(record.titleName).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text(detail).font(.caption).foregroundStyle(record.state == .failed ? Theme.warning : Theme.muted).lineLimit(2)
@@ -220,9 +220,9 @@ private struct ShowCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
-                Artwork(address: first.poster).frame(width: 52, height: 74).clipShape(RoundedRectangle(cornerRadius: 11))
+                Artwork(address: first.poster).frame(width: 52, height: 74).clipShape(Theme.box(11))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(first.titleName).font(.system(.headline, weight: .bold).width(.expanded)).lineLimit(2)
+                    Text(first.titleName).font(.heading(.headline)).lineLimit(2)
                     Text("\(records.count == 1 ? "1 episode" : "\(records.count) episodes") · \(size.formatted(.byteCount(style: .file)))").font(.footnote).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
@@ -238,9 +238,9 @@ private struct ShowCard: View {
         }
         .padding(.bottom, 8)
         .background {
-            RoundedRectangle(cornerRadius: 28).fill(LinearGradient(colors: [tint.opacity(0.22), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom))
+            Theme.box(28).fill(LinearGradient(colors: [tint.opacity(0.22), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom))
         }
-        .overlay { RoundedRectangle(cornerRadius: 28).stroke(.white.opacity(0.1), lineWidth: 1) }
+        .overlay { Theme.box(28).stroke(.white.opacity(0.1), lineWidth: 1) }
         .task(id: first.poster) { await PosterColors.shared.learn(first.poster) }
         .confirmationDialog("Delete \(first.titleName) from this device?", isPresented: $confirmsDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { records.forEach { downloads.remove($0.id) } }
@@ -258,7 +258,7 @@ private struct SavedRow: View {
         Button { model.play(record) } label: {
             HStack(spacing: 14) {
                 EpisodePicture(title: record.asTitle, episode: record.asEpisode, tint: tint, numberSize: 22)
-                    .frame(width: 104, height: 60).clipShape(RoundedRectangle(cornerRadius: 14))
+                    .frame(width: 104, height: 60).clipShape(Theme.box(14))
                     .overlay { Image(systemName: "play.fill").font(.footnote.weight(.bold)).foregroundStyle(.white).frame(width: 30, height: 30).glass(in: Circle()) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(record.shownName).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.leading)

@@ -97,6 +97,13 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["boost-badge"].firstMatch.exists, "double speed while holding the right side")
         shot("07c-double-speed")
         sleep(6)
+        if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        let clock = seconds(app.staticTexts["player-time"].label)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).press(forDuration: 0.5, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertFalse(app.descendants(matching: .any)["hold-readout"].firstMatch.exists, "sliding does nothing while the speed is doubled")
+        if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        XCTAssertLessThan(seconds(app.staticTexts["player-time"].label), clock + 18, "sliding at double speed doesn't skip")
+        sleep(6)
         for (x, name) in [(0.7, "Volume"), (0.3, "Brightness")] {
             app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.6)).press(forDuration: 0.01, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.35)))
             let readout = app.descendants(matching: .any)["level-readout"].firstMatch
@@ -108,7 +115,7 @@ final class JourneyTests: XCTestCase {
         app.buttons["player-more"].tap()
         sleep(1)
         shot("08a-player-more")
-        app.buttons["player-enhance"].tap()
+        app.buttons["Strong"].tap()
         XCTAssertTrue(app.buttons["player-compare"].waitForExistence(timeout: 5))
         app.buttons["player-compare"].tap()
         sleep(4)
@@ -196,9 +203,9 @@ final class JourneyTests: XCTestCase {
         named.press(forDuration: 1.2)
         sleep(1)
         shot("41-episode-preview")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
-        sleep(1)
-        named.tap()
+        XCTAssertTrue(app.buttons["Play"].firstMatch.exists, "holding an episode offers Play")
+        XCTAssertTrue(app.buttons["Mark as watched"].firstMatch.exists)
+        app.buttons["Play"].firstMatch.tap()
         expectPlayback("42-named-player")
         let save = app.buttons["player-download"].firstMatch
         if !save.waitForExistence(timeout: 2) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
@@ -213,6 +220,10 @@ final class JourneyTests: XCTestCase {
         app.buttons["player-episodes"].tap()
         sleep(2)
         shot("44-player-episode-pictures")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Asteroid Blues'")).firstMatch.press(forDuration: 1.2)
+        sleep(1)
+        shot("44b-player-episode-menu")
+        XCTAssertTrue(app.buttons["Play"].firstMatch.exists, "holding an episode in the player offers Play")
     }
 
     func testEpisodeMap() {
@@ -248,7 +259,11 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["episode-350"].waitForExistence(timeout: 5))
         sleep(1)
         shot("51-episode-map-end")
-        app.buttons["episode-350"].tap()
+        app.buttons["cell-352"].press(forDuration: 1.2)
+        sleep(1)
+        shot("51b-cell-menu")
+        XCTAssertTrue(app.buttons["Play"].firstMatch.exists, "holding a square offers Play")
+        app.buttons["Play"].firstMatch.tap()
         expectPlayback("52-map-player")
         app.buttons["player-close"].tap()
         XCTAssertTrue(app.buttons["episode-layout"].waitForExistence(timeout: 15))
@@ -256,6 +271,76 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["cell-350"].waitForNonExistence(timeout: 5), "list view")
         sleep(1)
         shot("53-episode-list")
+    }
+
+    func testCinemaLook() {
+        app.launchArguments = ["-uitest", "-opencinema", "-longshow"]
+        app.launch()
+        XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 40))
+        tab("Settings")
+        let cinema = app.buttons["look-cinema"]
+        for _ in 0..<5 where !cinema.isHittable { app.swipeUp() }
+        sleep(1)
+        shot("60-look-picker")
+        cinema.tap()
+        XCTAssertTrue(app.buttons["tab-Home"].waitForExistence(timeout: 10), "Cinema brings its own tab bar")
+        for _ in 0..<5 where !cinema.isHittable { app.swipeUp() }
+        sleep(1)
+        shot("60b-settings-cinema")
+        app.buttons["tab-Home"].tap()
+        XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 20))
+        sleep(4)
+        shot("61-cinema-home")
+        app.swipeUp()
+        sleep(2)
+        shot("61b-cinema-shelves")
+        app.buttons["tab-Discover"].tap()
+        sleep(3)
+        shot("61c-cinema-discover")
+        app.buttons["tab-Search"].tap()
+        app.searchFields.firstMatch.tap()
+        app.searchFields.firstMatch.typeText("caminandes\n")
+        let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Caminandes'")).firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 40))
+        show.tap()
+        XCTAssertTrue(app.buttons["cell-1"].waitForExistence(timeout: 30))
+        sleep(2)
+        shot("62-cinema-show")
+        app.buttons["play-main"].tap()
+        expectPlayback("63-cinema-player")
+        app.buttons["player-more"].tap()
+        app.buttons["Strong"].tap()
+        XCTAssertTrue(app.buttons["player-compare"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot("63b-cinema-more")
+        app.buttons["player-compare"].tap()
+        // The networks take a moment to get ready the first time.
+        sleep(6)
+        shot("63c-strong-compare")
+        app.buttons["compare-done"].tap()
+        sleep(1)
+        if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        app.buttons["player-close"].tap()
+        XCTAssertTrue(app.buttons["cell-1"].waitForExistence(timeout: 15))
+        app.swipeUp()
+        sleep(1)
+        app.buttons["Select"].tap()
+        app.buttons["Select these"].tap()
+        app.buttons["Watched state"].tap()
+        app.buttons["Mark as watched"].tap()
+        sleep(2)
+        shot("62b-cinema-map")
+
+        // The look is still there after a restart.
+        app.terminate()
+        app.launchArguments = ["-uitest", "-keep"]
+        app.launch()
+        XCTAssertTrue(app.buttons["tab-Home"].waitForExistence(timeout: 20), "the look is remembered")
+        sleep(5)
+        shot("64-cinema-continue")
+        app.buttons["tab-Library"].tap()
+        sleep(2)
+        shot("65-cinema-library")
     }
 
     func testAnimePageAndSettings() {
