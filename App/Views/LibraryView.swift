@@ -24,8 +24,12 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 NavigationLink(value: Route.downloads) { DownloadsCard() }.buttonStyle(PressStyle()).padding(.horizontal, Theme.gutter).accessibilityIdentifier("open-downloads")
-                Picker("Library section", selection: $section) { ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented).padding(.horizontal, Theme.gutter)
+                if Theme.isCinema {
+                    PillPicker(name: "Library section", options: Section.allCases.map { ($0, $0.rawValue) }, selection: section) { section = $0 }.padding(.horizontal, Theme.gutter)
+                } else {
+                    Picker("Library section", selection: $section) { ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                        .pickerStyle(.segmented).padding(.horizontal, Theme.gutter)
+                }
                 switch section {
                 case .watchlist, .favorites:
                     if titles.isEmpty {

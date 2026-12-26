@@ -329,6 +329,8 @@ final class JourneyTests: XCTestCase {
         app.buttons["Watched state"].tap()
         app.buttons["Mark as watched"].tap()
         sleep(2)
+        app.buttons["block-0"].tap()
+        sleep(1)
         shot("62b-cinema-map")
 
         // The look is still there after a restart.

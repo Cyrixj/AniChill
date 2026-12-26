@@ -175,7 +175,7 @@ struct CinemaTitle: View {
     var body: some View {
         let (first, second) = Self.parts(name)
         let isPair = second.map { $0.count <= 14 } ?? false
-        VStack(alignment: .leading, spacing: isPair ? -10 : 2) {
+        VStack(alignment: .leading, spacing: isPair ? 0 : 6) {
             Text(first).font(.custom(Font.serif, fixedSize: size(first))).tracking(-1).lineLimit(3).minimumScaleFactor(0.55)
             if let second {
                 Text(second).font(.custom(Font.serifItalic, fixedSize: isPair ? size(first) : 30)).tracking(isPair ? -1 : 0).lineLimit(2).minimumScaleFactor(0.55)

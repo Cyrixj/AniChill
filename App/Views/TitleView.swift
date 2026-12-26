@@ -647,7 +647,8 @@ struct EpisodePreview: View {
             EpisodePicture(title: title, episode: episode, tint: tint, numberSize: 60).frame(width: 330, height: 186)
             VStack(alignment: .leading, spacing: 6) {
                 Text(name).font(.headline).foregroundStyle(Theme.text)
-                Text(["Episode \(episode.label)", aired].compactMap { $0 }.joined(separator: ", ")).font(.footnote).foregroundStyle(Theme.muted)
+                let facts = [name == "Episode \(episode.label)" ? nil : "Episode \(episode.label)", aired].compactMap { $0 }.joined(separator: ", ")
+                if !facts.isEmpty { Text(facts).font(.footnote).foregroundStyle(Theme.muted) }
                 if let summary = info?.summary ?? episode.summary { Text(summary).font(.footnote).foregroundStyle(Theme.text.opacity(0.85)).lineLimit(8) }
             }
             .padding(.horizontal, 16).padding(.bottom, 16)

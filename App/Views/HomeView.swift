@@ -86,7 +86,7 @@ struct HomeView: View {
         GeometryReader { page in
             ScrollView {
                 VStack(alignment: .leading, spacing: 34) {
-                    if let title = entries.first?.title ?? current { hero(title, entries.first, page.size) }
+                    if let title = entries.first?.title ?? current { hero(title, entries.first, page.size).overlay(alignment: .topTrailing) { downloadsButton.padding(.top, page.safeAreaInsets.top).padding(.trailing, 10) } }
                     else if problem == nil { Shimmer().frame(height: page.size.height * 0.7).accessibilityLabel("Loading") }
                     if let problem { InlineProblem(message: problem) { Task { await load(force: true) } }.padding(.horizontal, Theme.gutter) }
                     if model.isReady, sources.modules.isEmpty { addSourceCard }
@@ -105,13 +105,14 @@ struct HomeView: View {
         }
         .background(Color.black.ignoresSafeArea())
         .overlay { StatusShade() }
-        .overlay(alignment: .topTrailing) {
-            Button { model.open(.downloads) } label: {
-                Image(systemName: downloads.active.contains { $0.state.isActive } ? "arrow.down.circle.fill" : "arrow.down.to.line").font(.system(size: 19, weight: .medium))
-                    .shadow(color: .black.opacity(0.7), radius: 5).frame(width: 48, height: 48).contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle()).padding(.trailing, 10).accessibilityLabel("Downloads")
+    }
+
+    private var downloadsButton: some View {
+        Button { model.open(.downloads) } label: {
+            Image(systemName: downloads.active.contains { $0.state.isActive } ? "arrow.down.circle.fill" : "arrow.down.to.line").font(.system(size: 19, weight: .medium))
+                .shadow(color: .black.opacity(0.7), radius: 5).frame(width: 48, height: 48).contentShape(Rectangle())
         }
+        .buttonStyle(PressStyle()).accessibilityLabel("Downloads")
     }
 
     private func hero(_ title: Title, _ entry: ContinueEntry?, _ page: CGSize) -> some View {
