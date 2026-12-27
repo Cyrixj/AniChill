@@ -10,8 +10,8 @@ public struct EpisodeKinds: Codable, Hashable, Sendable {
     }
 }
 
-/// MyAnimeList's filler marks, read through the public Jikan service. A show is
-/// read once and then kept, because Jikan allows few requests.
+/// MyAnimeList's filler marks, read through Tenrai, a free public service that
+/// took over from Jikan. A show is read once and then kept on the phone.
 public actor FillerClient {
     private let session: URLSession
     private let store: LibraryStore?
@@ -49,7 +49,7 @@ public actor FillerClient {
     }
 
     private func page(_ malId: Int, _ number: Int) async -> (kinds: EpisodeKinds, hasMore: Bool)? {
-        guard let url = URL(string: "https://api.jikan.moe/v4/anime/\(malId)/episodes?page=\(number)") else { return nil }
+        guard let url = URL(string: "https://api.tenrai.org/v1/anime/\(malId)/episodes?page=\(number)") else { return nil }
         for attempt in 0..<3 {
             if blockedUntil > Date() { return nil }
             if attempt > 0 { try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_500_000_000) }

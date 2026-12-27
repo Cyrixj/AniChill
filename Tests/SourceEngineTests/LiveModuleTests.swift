@@ -11,7 +11,12 @@ final class LiveModuleTests: XCTestCase {
 
     func testSynthetiqRepositoryAndBroadcasterModule() async throws {
         let url = try XCTUnwrap(ModuleRepository.candidates(for: "https://github.com/kas021/Synthetiq-Modules").first)
-        let (index, _) = try await URLSession.shared.data(from: url)
+        let (index, response) = try await URLSession.shared.data(from: url)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        print("LIVE repository answer: HTTP \(status), \(index.count) bytes from \(url)")
+        // GitHub limits its own shared test machines now and then; that says nothing about the repository.
+        try XCTSkipIf(status == 429 || status >= 500, "GitHub answered HTTP \(status)")
+        XCTAssertEqual(status, 200)
         let repository = try ModuleRepository.decode(index, url: url)
         XCTAssertEqual(repository.trust, .signed)
         XCTAssertEqual(repository.skippedEntries, 0)
