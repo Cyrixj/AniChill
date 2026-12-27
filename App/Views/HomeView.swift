@@ -2,22 +2,26 @@ import LibraryCore
 import SwiftUI
 
 struct HomeView: View {
-    private enum Deck: String, CaseIterable { case season = "This season", popular = "Popular", top = "Top rated" }
+    enum Deck: String, CaseIterable { case season = "This season", popular = "Popular", top = "Top rated" }
 
-    @Environment(AppModel.self) private var model
-    @Environment(SourceManager.self) private var sources
-    @Environment(DownloadManager.self) private var downloads
-    @State private var feed: HomeFeed?
-    @State private var deck = Deck.season
-    @State private var front: String?
-    @State private var aired: [AiringEpisode] = []
-    @State private var entries: [ContinueEntry] = []
-    @State private var saved: Set<String> = []
-    @State private var suggestions: (reason: String, titles: [Title])?
-    @State private var problem: String?
-    @State private var opening: String?
+    @Environment(AppModel.self) var model
+    @Environment(SourceManager.self) var sources
+    @Environment(DownloadManager.self) var downloads
+    @State var feed: HomeFeed?
+    @State var deck = Deck.season
+    @State var front: String?
+    @State var aired: [AiringEpisode] = []
+    @State var entries: [ContinueEntry] = []
+    @State var saved: Set<String> = []
+    @State var suggestions: (reason: String, titles: [Title])?
+    @State var problem: String?
+    @State var opening: String?
+    // Premiere only.
+    @State var header = HeaderState()
+    @State var kind: HomeKind?
+    @State var myList: [Title] = []
 
-    private var covers: [Title] {
+    var covers: [Title] {
         guard let feed else { return [] }
         let list: [Title]
         switch deck {
@@ -28,20 +32,20 @@ struct HomeView: View {
         return list.filter { $0.poster != nil }
     }
 
-    private var current: Title? { covers.first { $0.id == front } ?? covers.first }
-    private var tint: Color { PosterColors.shared.tint(current?.poster) }
+    var current: Title? { covers.first { $0.id == front } ?? covers.first }
+    var tint: Color { PosterColors.shared.tint(current?.poster) }
 
     var body: some View {
-        Group { if Theme.isCinema { cinemaPage } else { page } }
+        Group { if Theme.isPremiere { premierePage } else if Theme.isCinema { cinemaPage } else { page } }
             .foregroundStyle(Theme.text)
             .toolbar(.hidden, for: .navigationBar)
             .task { if feed == nil { await load(force: false) } }
             .task(id: model.libraryVersion) { await loadLibrary() }
             .task(id: current?.poster) { await PosterColors.shared.learn(current?.poster) }
-            .sensoryFeedback(.selection, trigger: front)
+            .sensoryFeedback(.selection, trigger: Theme.isPremiere ? nil : front)
     }
 
-    private var page: some View {
+    var page: some View {
         GeometryReader { page in
             let height = min(480, page.size.height * 0.505), width = height / 1.5
             ScrollView {
@@ -68,7 +72,7 @@ struct HomeView: View {
         .overlay { StatusShade() }
     }
 
-    @ViewBuilder private var shelves: some View {
+    @ViewBuilder var shelves: some View {
         if feed != nil {
             if aired.count > 2 { airedShelf }
             if let suggestions { PosterShelf(name: suggestions.reason, titles: suggestions.titles) }
@@ -82,7 +86,7 @@ struct HomeView: View {
 
     /// One picture across the top, the show's name over it, and what else is
     /// waiting as plain rows underneath.
-    private var cinemaPage: some View {
+    var cinemaPage: some View {
         GeometryReader { page in
             ScrollView {
                 VStack(alignment: .leading, spacing: 34) {
@@ -107,7 +111,7 @@ struct HomeView: View {
         .overlay { StatusShade() }
     }
 
-    private var downloadsButton: some View {
+    var downloadsButton: some View {
         Button { model.open(.downloads) } label: {
             Image(systemName: downloads.active.contains { $0.state.isActive } ? "arrow.down.circle.fill" : "arrow.down.to.line").font(.system(size: 19, weight: .medium))
                 .shadow(color: .black.opacity(0.7), radius: 5).frame(width: 48, height: 48).contentShape(Rectangle())
@@ -115,7 +119,7 @@ struct HomeView: View {
         .buttonStyle(PressStyle()).accessibilityLabel("Downloads")
     }
 
-    private func hero(_ title: Title, _ entry: ContinueEntry?, _ page: CGSize) -> some View {
+    func hero(_ title: Title, _ entry: ContinueEntry?, _ page: CGSize) -> some View {
         let isWide = page.width > 700
         return VStack(alignment: .leading, spacing: 0) {
             Artwork(address: isWide ? title.banner ?? title.poster : title.poster ?? title.banner)
@@ -144,20 +148,20 @@ struct HomeView: View {
         .task(id: entry?.nextEpisode) { if let entry { await model.guide.load(entry.title, [entry.nextEpisode]) } }
     }
 
-    private func line(_ title: Title, _ entry: ContinueEntry?) -> String {
+    func line(_ title: Title, _ entry: ContinueEntry?) -> String {
         guard let entry, title.format != "MOVIE" else {
             return [title.genres.first ?? title.formatLabel, title.year.map(String.init), title.score.map { "rated \($0)%" }].compactMap { $0 }.joined(separator: ", ")
         }
         return ["Episode \(entry.nextEpisode.formatted())", EpisodeInfo.realName(model.guide.info(title, entry.nextEpisode)?.name)].compactMap { $0 }.joined(separator: ", ")
     }
 
-    private func continueLabel(_ entry: ContinueEntry) -> String {
+    func continueLabel(_ entry: ContinueEntry) -> String {
         guard !entry.progress.watched, entry.progress.duration > 0 else { return "Watch episode \(entry.nextEpisode.formatted())" }
         return "Continue, \(max(1, Int((entry.progress.duration - entry.progress.position) / 60))) min left"
     }
 
     /// The other shows being watched, or a few of the season's before there are any.
-    @ViewBuilder private var rows: some View {
+    @ViewBuilder var rows: some View {
         let waiting = Array(entries.dropFirst().prefix(6)), fresh = entries.isEmpty ? Array(covers.dropFirst().prefix(3)) : []
         if !waiting.isEmpty || !fresh.isEmpty {
             VStack(spacing: 0) {
@@ -180,7 +184,7 @@ struct HomeView: View {
         }
     }
 
-    private func row(_ title: Title, _ picture: String?, _ detail: String, _ side: String, action: @escaping () -> Void) -> some View {
+    func row(_ title: Title, _ picture: String?, _ detail: String, _ side: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 16) {
                 Artwork(address: picture ?? title.banner ?? title.poster).frame(width: 104, height: 60).clipped()
@@ -199,7 +203,7 @@ struct HomeView: View {
 
     // MARK: Top of the page
 
-    private var topBar: some View {
+    var topBar: some View {
         HStack(spacing: 20) {
             ForEach(Deck.allCases, id: \.self) { choice in
                 Button {
@@ -219,7 +223,7 @@ struct HomeView: View {
         .padding(.horizontal, 22).padding(.top, 4)
     }
 
-    private func details(_ title: Title) -> some View {
+    func details(_ title: Title) -> some View {
         VStack(spacing: 8) {
             Text(title.name).font(.display(28)).lineLimit(2).minimumScaleFactor(0.65).multilineTextAlignment(.center).frame(minHeight: 68)
                 .accessibilityAddTraits(.isHeader)
@@ -245,12 +249,12 @@ struct HomeView: View {
         .animation(.easeInOut(duration: 0.25), value: title.key)
     }
 
-    private func watchLabel(_ title: Title) -> String {
+    func watchLabel(_ title: Title) -> String {
         guard let entry = entries.first(where: { $0.title.key == title.key }) else { return "Watch" }
         return title.format == "MOVIE" ? "Continue" : "Continue episode \(entry.nextEpisode.formatted())"
     }
 
-    private func watch(_ title: Title) {
+    func watch(_ title: Title) {
         opening = title.key
         Task {
             let started = await model.watch(title)
@@ -259,7 +263,7 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder private func continueRow(_ width: CGFloat) -> some View {
+    @ViewBuilder func continueRow(_ width: CGFloat) -> some View {
         if !entries.isEmpty {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 10) {
@@ -278,7 +282,7 @@ struct HomeView: View {
         }
     }
 
-    private var addSourceCard: some View {
+    var addSourceCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add a source to start watching").font(.title3.weight(.bold))
             Text("Browse as much as you like. Episodes play once a source is installed.").font(.subheadline).foregroundStyle(Theme.muted)
@@ -288,7 +292,7 @@ struct HomeView: View {
         .background(.white.opacity(0.08), in: Theme.box(24)).padding(.horizontal, 16)
     }
 
-    private var airedShelf: some View {
+    var airedShelf: some View {
         Shelf(name: "Next episodes", route: .schedule) {
             ForEach(aired.prefix(24)) { episode in
                 PosterCard(title: episode.title, caption: episode.airsAt.formatted(.relative(presentation: .named)), width: 132)
@@ -296,7 +300,7 @@ struct HomeView: View {
         }
     }
 
-    private var genres: some View {
+    var genres: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Genres").font(.sectionTitle).padding(.horizontal, Theme.gutter).accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal) {
@@ -315,7 +319,7 @@ struct HomeView: View {
         }
     }
 
-    private func resume(_ entry: ContinueEntry) {
+    func resume(_ entry: ContinueEntry) {
         opening = entry.id
         Task {
             let started = await model.resume(entry)
@@ -324,14 +328,14 @@ struct HomeView: View {
         }
     }
 
-    private func hide(_ entry: ContinueEntry) {
+    func hide(_ entry: ContinueEntry) {
         Task {
             try? await model.store.hideFromContinue(entry.title.key)
             model.libraryChanged()
         }
     }
 
-    private func load(force: Bool) async {
+    func load(force: Bool) async {
         do {
             let loaded = try await model.metadata.home(force: force)
             withAnimation(.easeOut(duration: 0.35)) {
@@ -343,16 +347,18 @@ struct HomeView: View {
         await suggest()
     }
 
-    private func loadLibrary() async {
+    func loadLibrary() async {
         let latest = (try? await model.store.continueWatching()) ?? []
         withAnimation { entries = latest }
-        saved = Set(((try? await model.store.titles(in: .watchlist)) ?? []).map(\.key))
+        let kept = (try? await model.store.titles(in: .watchlist)) ?? []
+        saved = Set(kept.map(\.key))
+        if kept != myList { withAnimation { myList = kept } }
         if suggestions == nil { await suggest() }
     }
 
     /// Prefers titles similar to the last watched show, then
     /// falls back to the viewer's most common genre.
-    private func suggest() async {
+    func suggest() async {
         guard feed != nil else { return }
         let seen = Set(((try? await model.store.history()) ?? []).map(\.title.key))
         if let latest = entries.first?.title, let id = latest.catalogueId, let details = try? await model.metadata.details(id) {

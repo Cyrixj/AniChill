@@ -44,6 +44,8 @@ struct SettingsView: View {
                 panel("Appearance") {
                     LookPicker(selection: $settings.look)
                     if settings.look != .cinema { toggle("True black background", $settings.oledBlack) }
+                    toggle("Opening animation", $settings.playsIntro)
+                    if settings.playsIntro { toggle("Opening sound", $settings.playsIntroSound) }
                 }
                 panel("Storage") {
                     Button { clearCache() } label: { row("Clear artwork and info cache") { value(Int64(cacheBytes).formatted(.byteCount(style: .file))) } }
@@ -110,7 +112,7 @@ struct WelcomeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
             Spacer()
-            Text("Welcome to\nAniChill").font(.display(36))
+            Text("Welcome to\nAniChill").font(.display(36)).textCase(Theme.isPremiere ? .uppercase : nil)
             Text("Discover anime here, and watch through sources you add yourself.").font(.title3).foregroundStyle(Theme.muted)
             Spacer()
             VStack(spacing: 12) {

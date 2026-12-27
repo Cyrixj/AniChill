@@ -31,6 +31,8 @@ final class AppSettings {
     var enhanceLevel: EnhanceLevel { didSet { defaults.set(enhanceLevel.rawValue, forKey: "enhanceLevel") } }
     /// The app's whole look, shared with every view through `Theme`.
     var look: Look { didSet { defaults.set(look.rawValue, forKey: "look"); Looks.shared.current = look; Theme.styleBars() } }
+    var playsIntro: Bool { didSet { defaults.set(playsIntro, forKey: "playsIntro") } }
+    var playsIntroSound: Bool { didSet { defaults.set(playsIntroSound, forKey: "playsIntroSound") } }
     var finishedWelcome: Bool { didSet { defaults.set(finishedWelcome, forKey: "finishedWelcome") } }
 
     init(defaults: UserDefaults = .standard) {
@@ -58,7 +60,14 @@ final class AppSettings {
         episodeLayout = defaults.string(forKey: "episodeLayout")
         // Until 1.7 this was a switch.
         enhanceLevel = defaults.string(forKey: "enhanceLevel").flatMap(EnhanceLevel.init) ?? (flag("enhancePicture", false) ? .strong : .off)
-        look = defaults.string(forKey: "look").flatMap(Look.init) ?? .original
+        playsIntro = flag("playsIntro", true)
+        playsIntroSound = flag("playsIntroSound", true)
+        // Version 2.0 opens in its new look once; after that the viewer's choice stands.
+        if defaults.bool(forKey: "metPremiere") { look = defaults.string(forKey: "look").flatMap(Look.init) ?? .premiere } else {
+            look = .premiere
+            defaults.set(true, forKey: "metPremiere")
+            defaults.set(Look.premiere.rawValue, forKey: "look")
+        }
         finishedWelcome = flag("finishedWelcome", false)
         if defaults === UserDefaults.standard {
             Looks.shared.current = look

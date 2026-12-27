@@ -9,6 +9,9 @@ struct LibraryView: View {
     @State private var history: [ContinueEntry] = []
     @State private var sort = "added"
     @State private var confirmsClear = false
+    // Premiere shows everything at once.
+    @State private var watchlist: [Title] = []
+    @State private var favorites: [Title] = []
     @Environment(AppModel.self) private var model
     @Environment(DownloadManager.self) private var downloads
 
@@ -24,7 +27,8 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 NavigationLink(value: Route.downloads) { DownloadsCard() }.buttonStyle(PressStyle()).padding(.horizontal, Theme.gutter).accessibilityIdentifier("open-downloads")
-                if Theme.isCinema {
+                if Theme.isPremiere { shelves } else {
+                if Theme.isRed {
                     PillPicker(name: "Library section", options: Section.allCases.map { ($0, $0.rawValue) }, selection: section) { section = $0 }.padding(.horizontal, Theme.gutter)
                 } else {
                     Picker("Library section", selection: $section) { ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
@@ -38,6 +42,7 @@ struct LibraryView: View {
                     } else { PosterGrid(items: sorted) { PosterCard(title: $0) } }
                 case .history: historyList
                 }
+                }
             }
             .padding(.vertical, 12)
         }
@@ -45,7 +50,7 @@ struct LibraryView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if section == .history { Button("Clear history", systemImage: "trash", role: .destructive) { confirmsClear = true } } else {
+                    if section == .history || Theme.isPremiere { Button("Clear history", systemImage: "trash", role: .destructive) { confirmsClear = true } } else {
                         Picker("Sort", selection: $sort) { Text("Recently added").tag("added"); Text("Name").tag("name"); Text("Rating").tag("score") }
                     }
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("More")
@@ -60,6 +65,20 @@ struct LibraryView: View {
             }
         } message: { Text("Watched marks and saved positions are removed too.") }
         .task(id: "\(section)\(model.libraryVersion)") { await load() }
+    }
+
+    @ViewBuilder private var shelves: some View {
+        if watchlist.isEmpty, favorites.isEmpty, history.isEmpty {
+            Notice(symbol: "sparkles.tv", title: "Your shelf is empty", message: "Shows you save, love or watch gather here.", action: "Discover anime") { model.tab = .discover }
+        }
+        FilmShelf(name: "My list", titles: watchlist)
+        FilmShelf(name: "Favorites", titles: favorites)
+        if !history.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Watched lately").font(.sectionTitle).padding(.horizontal, Theme.gutter).accessibilityAddTraits(.isHeader)
+                historyList
+            }
+        }
     }
 
     @ViewBuilder private var historyList: some View {
@@ -86,6 +105,12 @@ struct LibraryView: View {
     }
 
     private func load() async {
+        if Theme.isPremiere {
+            watchlist = (try? await model.store.titles(in: .watchlist)) ?? []
+            favorites = (try? await model.store.titles(in: .favorites)) ?? []
+            history = Array(((try? await model.store.history()) ?? []).prefix(30))
+            return
+        }
         switch section {
         case .watchlist: titles = (try? await model.store.titles(in: .watchlist)) ?? []
         case .favorites: titles = (try? await model.store.titles(in: .favorites)) ?? []

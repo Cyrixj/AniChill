@@ -107,12 +107,12 @@ struct EpisodeMap: View {
             else if shown?.ref == episode.ref { play(episode) }
             else { withAnimation(.easeOut(duration: 0.2)) { focus = episode.ref } }
         } label: {
-            shape.fill(isFull ? AnyShapeStyle(tint) : isWatched ? AnyShapeStyle(Theme.isCinema ? Color(hex: 0x3A0F14) : tint.opacity(0.2)) : AnyShapeStyle(Color.white.opacity(0.03)))
-                .overlay { if isFiller { shape.strokeBorder(Theme.filler, lineWidth: 2) } else if !isFull, !isWatched { shape.strokeBorder(.white.opacity(0.28), lineWidth: Theme.isCinema ? 1 : 1.5) } }
+            shape.fill(isFull ? AnyShapeStyle(tint) : isWatched ? AnyShapeStyle(Theme.isRed ? Color(hex: 0x3A0F14) : tint.opacity(0.2)) : AnyShapeStyle(Color.white.opacity(0.03)))
+                .overlay { if isFiller { shape.strokeBorder(Theme.filler, lineWidth: 2) } else if !isFull, !isWatched { shape.strokeBorder(.white.opacity(0.28), lineWidth: Theme.isRed ? 1 : 1.5) } }
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     Text(episode.label).font(.system(size: 14, weight: isFull ? .heavy : .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 3)
-                        .foregroundStyle(isFull ? Theme.onTint : isWatched ? (Theme.isCinema ? Color(hex: 0xF3CFCF) : Theme.text.opacity(0.75)) : Theme.text)
+                        .foregroundStyle(isFull ? Theme.onTint : isWatched ? (Theme.isRed ? Color(hex: 0xF3CFCF) : Theme.text.opacity(0.75)) : Theme.text)
                 }
                 .overlay(alignment: .bottom) {
                     if isSaved { Circle().fill(isFull ? Theme.onTint : Theme.text).frame(width: 5, height: 5).padding(.bottom, 5) }
@@ -120,7 +120,7 @@ struct EpisodeMap: View {
                 }
                 .overlay { if !selecting, shown?.ref == episode.ref {
                         // Around the square, so a filler's orange outline stays in view.
-                        if Theme.isCinema || isFiller { shape.stroke(isFull ? tint : .white, lineWidth: 1.5).padding(-2.5) } else { shape.strokeBorder(.white, lineWidth: 2.5) }
+                        if Theme.isRed || isFiller { shape.stroke(isFull ? tint : .white, lineWidth: 1.5).padding(-2.5) } else { shape.strokeBorder(.white, lineWidth: 2.5) }
                     } }
                 .contentShape(shape)
         }

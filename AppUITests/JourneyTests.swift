@@ -3,6 +3,8 @@ import XCTest
 /// Walks the app the way a viewer would, over the real network, and keeps a
 /// screenshot of every stop.
 final class JourneyTests: XCTestCase {
+    /// Version 2.0 opens in Premiere; these journeys were written for the first look.
+    private static let original = ["-metPremiere", "YES", "-look", "original"]
     private var app: XCUIApplication!
 
     override func setUp() {
@@ -54,7 +56,7 @@ final class JourneyTests: XCTestCase {
     }
 
     func testDiscoverPlayAndResume() {
-        app.launchArguments = ["-uitest", "-opencinema"]
+        app.launchArguments = Self.original + ["-uitest", "-opencinema"]
         app.launch()
         XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 40), "home feed")
         sleep(4)
@@ -157,7 +159,7 @@ final class JourneyTests: XCTestCase {
 
         // Restart: the watchlist, position and source must still be there.
         app.terminate()
-        app.launchArguments = ["-uitest", "-keep"]
+        app.launchArguments = Self.original + ["-uitest", "-keep"]
         app.launch()
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Continue Caminandes'")).firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 30), "continue bar on Home after a restart")
@@ -175,7 +177,7 @@ final class JourneyTests: XCTestCase {
     /// A source that only numbers its episodes gets names and pictures from the
     /// catalogue. An open film stands in for the episode.
     func testEpisodeNamesAndPlayerDownload() {
-        app.launchArguments = ["-uitest", "-opencinema", "-downloadsOnWiFiOnly", "NO"]
+        app.launchArguments = Self.original + ["-uitest", "-opencinema", "-downloadsOnWiFiOnly", "NO"]
         app.launch()
         XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 40))
         tab("Search")
@@ -227,7 +229,7 @@ final class JourneyTests: XCTestCase {
     }
 
     func testEpisodeMap() {
-        app.launchArguments = ["-uitest", "-opencinema", "-longshow"]
+        app.launchArguments = Self.original + ["-uitest", "-opencinema", "-longshow"]
         app.launch()
         XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 40))
         tab("Search")
@@ -280,7 +282,7 @@ final class JourneyTests: XCTestCase {
     }
 
     func testCinemaLook() {
-        app.launchArguments = ["-uitest", "-opencinema", "-longshow"]
+        app.launchArguments = Self.original + ["-uitest", "-opencinema", "-longshow"]
         app.launch()
         XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 40))
         tab("Settings")
@@ -346,7 +348,7 @@ final class JourneyTests: XCTestCase {
 
         // The look is still there after a restart.
         app.terminate()
-        app.launchArguments = ["-uitest", "-keep"]
+        app.launchArguments = ["-metPremiere", "YES", "-uitest", "-keep"]
         app.launch()
         XCTAssertTrue(app.buttons["tab-Home"].waitForExistence(timeout: 20), "the look is remembered")
         sleep(5)
@@ -357,7 +359,7 @@ final class JourneyTests: XCTestCase {
     }
 
     func testAnimePageAndSettings() {
-        app.launchArguments = ["-uitest", "-opencinema"]
+        app.launchArguments = Self.original + ["-uitest", "-opencinema"]
         app.launch()
         XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 40))
         // The page is still settling right after it appears.
@@ -376,7 +378,7 @@ final class JourneyTests: XCTestCase {
     }
 
     func testAddSynthetiqRepositoryAndWatchBroadcaster() {
-        app.launchArguments = ["-uitest"]
+        app.launchArguments = Self.original + ["-uitest"]
         app.launch()
         XCTAssertTrue(app.buttons["Add a module repository"].waitForExistence(timeout: 20))
         shot("20-welcome")
@@ -426,7 +428,7 @@ final class JourneyTests: XCTestCase {
     }
 
     func testDownloadFromTheApp() {
-        app.launchArguments = ["-uitest", "-opencinema", "-downloadsOnWiFiOnly", "NO"]
+        app.launchArguments = Self.original + ["-uitest", "-opencinema", "-downloadsOnWiFiOnly", "NO"]
         app.launch()
         tab("Discover")
         let source = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Open Cinema'")).firstMatch

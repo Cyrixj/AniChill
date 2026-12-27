@@ -8,7 +8,7 @@ struct AniChillApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            Opening { RootView() }
                 .environment(model).environment(model.settings).environment(model.sources)
                 .environment(model.player).environment(model.downloads)
                 .preferredColorScheme(.dark).tint(Theme.mark)
@@ -62,6 +62,9 @@ struct RootView: View {
                     if !isTyping { CinemaTabBar() }
                 }
                 .background(Color.black.ignoresSafeArea())
+            } else if settings.look == .premiere {
+                tabs.overlay(alignment: .bottom) { if !isTyping { CinemaTabBar(isFloating: true).transition(.move(edge: .bottom).combined(with: .opacity)) } }
+                    .animation(.easeOut(duration: 0.25), value: isTyping)
             } else { tabs }
         }
         // Bars drawn by iOS only pick up a new look when they are made again.
@@ -74,7 +77,7 @@ struct RootView: View {
                 .environment(model).environment(settings).environment(model.sources).environment(player).environment(model.downloads)
                 .preferredColorScheme(.dark).tint(Theme.mark)
         }
-        .sheet(isPresented: Binding { model.isReady && !settings.finishedWelcome } set: { if !$0 { settings.finishedWelcome = true } }) {
+        .sheet(isPresented: Binding { model.isReady && !model.isOpening && !settings.finishedWelcome } set: { if !$0 { settings.finishedWelcome = true } }) {
             WelcomeView().interactiveDismissDisabled()
         }
     }
@@ -91,18 +94,83 @@ struct RootView: View {
     }
 
     private func tab(_ tab: AppTab, _ name: String, _ symbol: String, @ViewBuilder content: () -> some View) -> some View {
+        TabPages(tab: tab, content: content())
+            .toolbar(settings.look == .original ? .automatic : .hidden, for: .tabBar)
+            .tabItem { Label(name, systemImage: symbol) }
+            .tag(tab)
+    }
+}
+
+/// The pages of one tab. They share a space, so a card can grow into its page.
+private struct TabPages<Content: View>: View {
+    let tab: AppTab
+    let content: Content
+    @Namespace private var space
+    @State private var hasArrived = false
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
         NavigationStack(path: model.path(for: tab)) {
-            content().navigationDestination(for: Route.self) { RouteView(route: $0) }
+            content.modifier(RoomForTabBar()).navigationDestination(for: Route.self) { RouteView(route: $0, origin: model.origin) }
         }
-        .toolbar(settings.look == .cinema ? .hidden : .automatic, for: .tabBar)
-        .tabItem { Label(name, systemImage: symbol) }
-        .tag(tab)
+        .environment(\.zoomSpace, space)
+        // Tabs settle in softly instead of being swapped.
+        .opacity(hasArrived || !Theme.isPremiere ? 1 : 0.15).scaleEffect(hasArrived || still || !Theme.isPremiere ? 1 : 0.985)
+        .onAppear { arrive() }
+        .onChange(of: model.tab) { _, open in if open == tab { arrive() } else { hasArrived = false } }
+    }
+
+    private func arrive() { withAnimation(.easeOut(duration: 0.26)) { hasArrived = true } }
+}
+
+/// Lets a page scroll clear of the floating tab bar.
+struct RoomForTabBar: ViewModifier {
+    func body(content: Content) -> some View {
+        if Theme.isPremiere { content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 66) } } else { content }
+    }
+}
+
+/// Runs the opening over the app, which loads and waits underneath.
+private struct Opening<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var isShowing: Bool?
+    @State private var hasOpened = false
+
+    private var isWanted: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("-uitest") ? arguments.contains("-intro") : settings.playsIntro
+    }
+    private var isUp: Bool { isShowing ?? isWanted }
+
+    var body: some View {
+        ZStack {
+            content
+                .scaleEffect(isUp && !hasOpened && !still ? 1.09 : 1)
+                .overlay { if isUp { Color.black.opacity(hasOpened ? 0 : 0.6).ignoresSafeArea().allowsHitTesting(false) } }
+                .background(Color.black.ignoresSafeArea())
+            if isUp {
+                IntroView(playsSound: settings.playsIntroSound) {
+                    withAnimation(.spring(duration: 0.95, bounce: 0.08)) { hasOpened = true }
+                } done: {
+                    isShowing = false
+                    model.isOpening = false
+                }
+                .statusBarHidden()
+            }
+        }
+        .onAppear { if isShowing == nil { isShowing = isWanted; model.isOpening = isWanted } }
     }
 }
 
 /// A floating plate with a picture and a name for every tab. The open tab sits
 /// on solid red, which slides along when another one is chosen.
 private struct CinemaTabBar: View {
+    /// Over the page with a frosted ground, or under it on black.
+    var isFloating = false
     @Environment(AppModel.self) private var model
     @Namespace private var marker
     private let tabs: [(tab: AppTab, name: String, symbol: String, open: String)] = [
@@ -130,14 +198,21 @@ private struct CinemaTabBar: View {
             }
         }
         .padding(5)
-        .background { RoundedRectangle(cornerRadius: 19, style: .continuous).fill(Theme.raised) }
+        .background {
+            let plate = RoundedRectangle(cornerRadius: 19, style: .continuous)
+            if isFloating { plate.fill(.ultraThinMaterial).overlay { plate.fill(Color(hex: 0x101013).opacity(0.62)) }.shadow(color: .black.opacity(0.45), radius: 18, y: 8) } else { plate.fill(Theme.raised) }
+        }
         .overlay { RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false) }
         .animation(.spring(duration: 0.32, bounce: 0.15), value: model.tab)
         .sensoryFeedback(.selection, trigger: model.tab)
         .frame(maxWidth: 560).padding(.horizontal, 14).padding(.top, 4).frame(maxWidth: .infinity)
-        .background(Color.black.ignoresSafeArea())
+        .background {
+            if isFloating {
+                LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom).padding(.top, -30).ignoresSafeArea().allowsHitTesting(false)
+            } else { Color.black.ignoresSafeArea() }
+        }
         // The page fades out above the plate instead of being cut off.
-        .overlay(alignment: .top) { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 30).offset(y: -30).allowsHitTesting(false) }
+        .overlay(alignment: .top) { if !isFloating { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 30).offset(y: -30).allowsHitTesting(false) } }
         .padding(.bottom, -12)
         .accessibilityElement(children: .contain).accessibilityLabel("Tab bar")
     }
@@ -145,7 +220,16 @@ private struct CinemaTabBar: View {
 
 struct RouteView: View {
     let route: Route
-    var body: some View {
+    @State private var card: String?
+
+    init(route: Route, origin: (route: Route, card: String)? = nil) {
+        self.route = route
+        _card = State(initialValue: origin?.route == route ? origin?.card : nil)
+    }
+
+    var body: some View { page.modifier(RoomForTabBar()).modifier(GrowsFromCard(card: card)) }
+
+    @ViewBuilder private var page: some View {
         switch route {
         case .title(let title): TitleView(title: title)
         case .browse(let name, let filter): BrowseView(name: name, filter: filter)

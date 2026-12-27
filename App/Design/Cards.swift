@@ -8,6 +8,10 @@ struct PosterCard: View {
     var width: CGFloat?
 
     var body: some View {
+        if Theme.isPremiere { FilmCard(title: title, row: "wall", width: width, caption: caption.map { "\(title.name), \($0)" }) } else { classic }
+    }
+
+    private var classic: some View {
         NavigationLink(value: Route.title(title)) {
             VStack(alignment: .leading, spacing: 8) {
                 Artwork(address: title.poster)
@@ -46,7 +50,7 @@ struct Shelf<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Theme.isPremiere ? 11 : 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text(name).font(.sectionTitle).accessibilityAddTraits(.isHeader)
                 Spacer()

@@ -7,6 +7,7 @@ struct SearchView: View {
     @State private var filter = BrowseFilter(sort: .popular)
     @State private var recent: [String] = []
     @State private var session = SearchSession()
+    @State private var favorites: [Title] = []
     @Environment(AppModel.self) private var model
     @Environment(SourceManager.self) private var sources
 
@@ -37,6 +38,7 @@ struct SearchView: View {
             wanted.query = trimmed
             await session.run(wanted, model: model)
         }
+        .task { if Theme.isPremiere, favorites.isEmpty { favorites = (try? await model.metadata.home())?.popular ?? [] } }
         .task(id: model.libraryVersion) { recent = (try? await model.store.recentSearches()) ?? [] }
     }
 
@@ -62,15 +64,21 @@ struct SearchView: View {
             }
             .padding(.horizontal, Theme.gutter)
         }
+        if Theme.isPremiere, !favorites.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Loved by many").font(.sectionTitle).padding(.horizontal, Theme.gutter).accessibilityAddTraits(.isHeader)
+                VStack(spacing: 3) { ForEach(favorites.prefix(6)) { WideRow(title: $0, row: "search") } }
+            }
+        }
         VStack(alignment: .leading, spacing: 14) {
             Text("Browse by genre").font(.sectionTitle)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
                 ForEach(Array(CatalogueClient.genres.enumerated()), id: \.element) { index, genre in
                     NavigationLink(value: Route.browse(name: genre, BrowseFilter(genres: [genre]))) {
-                        Text(genre).font(.heading(.headline)).foregroundStyle(Theme.text)
+                        if Theme.isPremiere { GenreTile(genre: genre, index: index) } else { Text(genre).font(.heading(.headline)).foregroundStyle(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 74, alignment: .bottomLeading).padding(14)
                             .background(LinearGradient(colors: [Color(hue: Double(index) / 17, saturation: 0.42, brightness: 0.42), Theme.raised], startPoint: .topTrailing, endPoint: .bottomLeading),
-                                        in: Theme.box(14))
+                                        in: Theme.box(14)) }
                     }
                     .buttonStyle(PressStyle())
                 }

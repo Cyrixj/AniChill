@@ -36,6 +36,10 @@ final class AppModel {
 
     var tab = AppTab.home
     var paths: [AppTab: NavigationPath] = [:]
+    /// The card a page was opened from, so the page can grow out of it.
+    @ObservationIgnored private(set) var origin: (route: Route, card: String)?
+    /// True while the opening plays; nothing may cover it.
+    var isOpening = false
     /// Rises whenever saved lists or progress change, so screens reload.
     private(set) var libraryVersion = 0
     private(set) var isReady = false
@@ -82,7 +86,8 @@ final class AppModel {
         Binding { self.paths[tab] ?? NavigationPath() } set: { self.paths[tab] = $0 }
     }
 
-    func open(_ route: Route, in tab: AppTab? = nil) {
+    func open(_ route: Route, in tab: AppTab? = nil, from card: String? = nil) {
+        origin = card.map { (route, $0) }
         let target = tab ?? self.tab
         self.tab = target
         paths[target, default: NavigationPath()].append(route)

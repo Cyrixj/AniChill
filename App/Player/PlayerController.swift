@@ -91,7 +91,8 @@ final class PlayerController: NSObject {
     @ObservationIgnored private var ladder = RecoveryLadder()
     @ObservationIgnored private var failed: Set<String> = []
     @ObservationIgnored private var triedModules: Set<String> = []
-    @ObservationIgnored private var skips: [SkipRange] = []
+    /// Openings and endings, also marked on the timeline.
+    private(set) var skips: [SkipRange] = []
     @ObservationIgnored private var skipped: Set<SkipRange> = []
     @ObservationIgnored private var externalSubtitles: [ExternalSubtitle] = []
     @ObservationIgnored private var subtitleTrack: SubtitleTrack?

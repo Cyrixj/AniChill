@@ -9,7 +9,10 @@ final class PosterColors {
     private var found: [String: String] = [:]
 
     /// The show's colour, or AniChill's own until the poster has been read.
-    func tint(_ poster: String?) -> Color { Theme.isCinema ? Theme.accent : Color(artwork: poster.flatMap { found[$0] }) ?? Theme.accent }
+    func tint(_ poster: String?) -> Color { Theme.isRed ? Theme.accent : Color(artwork: poster.flatMap { found[$0] }) ?? Theme.accent }
+
+    /// The poster's own colour in every look, or nil until it has been read.
+    func own(_ poster: String?) -> Color? { Color(artwork: poster.flatMap { found[$0] }) }
 
     func learn(_ poster: String?) async {
         guard let poster, found[poster] == nil, let url = URL(string: poster), let color = await ImageLoader.shared.accent(url) else { return }
@@ -21,6 +24,9 @@ final class PosterColors {
 /// once, on a tiny image, so scrolling over it costs nothing.
 struct Ambient: View {
     let poster: String?
+    /// How dark the wash is, and where on the page it has gone.
+    var dim = 0.58
+    var reach = 0.92
     @State private var shown: (address: String, image: UIImage)?
     @Environment(\.ground) private var ground
     @Environment(\.accessibilityReduceMotion) private var still
@@ -32,7 +38,7 @@ struct Ambient: View {
                 Color.clear
                     .overlay { Image(uiImage: shown.image).resizable().interpolation(.high).scaledToFill() }
                     .clipped().id(shown.address).transition(.opacity)
-                LinearGradient(stops: [.init(color: .black.opacity(0.58), location: 0), .init(color: .black.opacity(0.6), location: 0.4), .init(color: ground, location: 0.92)],
+                LinearGradient(stops: [.init(color: .black.opacity(dim), location: 0), .init(color: .black.opacity(dim + 0.02), location: reach * 0.43), .init(color: ground, location: reach)],
                                startPoint: .top, endPoint: .bottom)
             }
         }

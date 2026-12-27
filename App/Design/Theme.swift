@@ -4,6 +4,9 @@ import UIKit
 /// The colours of the chosen look. Read inside a view, so a change redraws it.
 enum Theme {
     static var isCinema: Bool { Looks.shared.current == .cinema }
+    static var isPremiere: Bool { Looks.shared.current == .premiere }
+    /// The two looks built on black and red.
+    static var isRed: Bool { isCinema || isPremiere }
     private static var palette: Palette { Looks.shared.current.palette }
 
     static var ground: Color { palette.ground }
@@ -26,27 +29,31 @@ enum Theme {
 
     /// The accent as small text or a thin icon. Cinema's red needs more light there.
     static var mark: Color { link(accent) }
-    static func link(_ tint: Color) -> Color { isCinema && tint == accent ? Color(hex: 0xF25A63) : tint }
+    static func link(_ tint: Color) -> Color { isRed && tint == accent ? Color(hex: isCinema ? 0xF25A63 : 0xFF5A66) : tint }
 
-    static var corner: CGFloat { isCinema ? 2 : 16 }
-    static func box(_ radius: CGFloat) -> RoundedRectangle { RoundedRectangle(cornerRadius: isCinema ? min(2, radius) : radius) }
+    static var corner: CGFloat { isCinema ? 2 : isPremiere ? 8 : 16 }
+    static func box(_ radius: CGFloat) -> RoundedRectangle { RoundedRectangle(cornerRadius: isCinema ? min(2, radius) : isPremiere ? min(12, radius) : radius) }
     static let gutter: CGFloat = 20
 
     /// Page titles drawn by iOS follow the look too.
     @MainActor static func styleBars() {
         let font = isCinema ? UIFont(name: Font.serif, size: 38) : nil
-        UINavigationBar.appearance().largeTitleTextAttributes = [.font: font ?? UIFont.systemFont(ofSize: 31, weight: .heavy, width: .expanded)]
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: font ?? (isPremiere ? UIFont.systemFont(ofSize: 31, weight: .bold) : UIFont.systemFont(ofSize: 31, weight: .heavy, width: .expanded))]
         if isCinema, let small = UIFont(name: Font.serif, size: 20) { UINavigationBar.appearance().titleTextAttributes = [.font: small] } else { UINavigationBar.appearance().titleTextAttributes = nil }
     }
 }
 
-/// Rounded ends, or a square plate in Cinema.
+/// Rounded ends, or a square plate in Cinema. In Premiere tall buttons have
+/// small corners and only the low ones are round.
 struct Pill: InsettableShape {
     private var inset: CGFloat = 0
     private let isSquare = Theme.isCinema
+    private let isSoft = Theme.isPremiere
     func path(in rect: CGRect) -> Path {
         let area = rect.insetBy(dx: inset, dy: inset)
-        return isSquare ? Path(roundedRect: area, cornerRadius: min(2, area.height / 2)) : Capsule().path(in: area)
+        if isSquare { return Path(roundedRect: area, cornerRadius: min(2, area.height / 2)) }
+        if isSoft, area.height > 42, area.width > area.height * 1.3 { return Path(roundedRect: area, cornerRadius: 10, style: .continuous) }
+        return Capsule().path(in: area)
     }
     func inset(by amount: CGFloat) -> Pill { var copy = self; copy.inset += amount; return copy }
 }
@@ -67,12 +74,19 @@ extension Color {
 }
 
 extension Font {
-    static let serif = "BodoniModa-Display", serifItalic = "BodoniModa-DisplayItalic"
+    static let serif = "BodoniModa-Display", serifItalic = "BodoniModa-DisplayItalic", poster = "BigShoulders-Black"
+
+    /// Premiere's lettering for names and numbers; meant to be set in capitals.
+    static func poster(_ size: CGFloat) -> Font { .custom(poster, fixedSize: size) }
 
     /// Lettering for the names of shows: wide and heavy, or Cinema's serif.
-    static func display(_ size: CGFloat) -> Font { Theme.isCinema ? .custom(serif, fixedSize: size * 1.18) : .system(size: size, weight: .heavy).width(.expanded) }
-    static var sectionTitle: Font { Theme.isCinema ? .custom(serif, size: 25, relativeTo: .title3) : .system(.title3, weight: .bold).width(.expanded) }
+    static func display(_ size: CGFloat) -> Font {
+        if Theme.isPremiere { return poster(size * 1.4) }
+        return Theme.isCinema ? .custom(serif, fixedSize: size * 1.18) : .system(size: size, weight: .heavy).width(.expanded)
+    }
+    static var sectionTitle: Font { Theme.isPremiere ? .system(.title3, weight: .bold) : Theme.isCinema ? .custom(serif, size: 25, relativeTo: .title3) : .system(.title3, weight: .bold).width(.expanded) }
     static func heading(_ style: TextStyle) -> Font {
+        if Theme.isPremiere { return .system(style, weight: .bold) }
         guard Theme.isCinema else { return .system(style, weight: .bold).width(.expanded) }
         return .custom(serif, size: style == .headline ? 21 : 19, relativeTo: style)
     }
@@ -101,7 +115,7 @@ extension View {
     @ViewBuilder
     func glass(in shape: some Shape = Pill(), tint: Color? = nil, interactive: Bool = false) -> some View {
         #if compiler(>=6.2)
-        if Theme.isCinema {
+        if Theme.isRed {
             self.plate(shape)
         } else if #available(iOS 26.0, *) {
             self.glassEffect(Glass.regular.tint(tint).interactive(interactive), in: shape)
@@ -109,13 +123,16 @@ extension View {
             self.frosted(shape, tint)
         }
         #else
-        if Theme.isCinema { self.plate(shape) } else { self.frosted(shape, tint) }
+        if Theme.isRed { self.plate(shape) } else { self.frosted(shape, tint) }
         #endif
     }
 
     /// Cinema has no glass: a dark plate with a hairline.
     private func plate(_ shape: some Shape) -> some View {
-        background { ZStack { shape.fill(.black.opacity(0.6)); shape.stroke(.white.opacity(0.28), lineWidth: 1) } }
+        background {
+            if Theme.isPremiere { ZStack { shape.fill(.ultraThinMaterial); shape.fill(.black.opacity(0.3)); shape.stroke(.white.opacity(0.13), lineWidth: 0.75) } }
+            else { ZStack { shape.fill(.black.opacity(0.6)); shape.stroke(.white.opacity(0.28), lineWidth: 1) } }
+        }
     }
 
     private func frosted(_ shape: some Shape, _ tint: Color?) -> some View {
@@ -147,7 +164,7 @@ struct MainButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline).foregroundStyle(tint == .white ? Theme.ink : Theme.onTint).lineLimit(1).minimumScaleFactor(0.8)
-            .padding(.horizontal, 24).frame(minHeight: 54)
+            .padding(.horizontal, 24).frame(minHeight: Theme.isPremiere ? 49 : 54)
             .background(tint, in: Pill())
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.spring(duration: 0.25), value: configuration.isPressed)

@@ -13,7 +13,7 @@ else
 fi
 rm -rf "$2"
 mkdir -p "$2"
-find "$1" -type f \( -name '*.ipa' -o -name '*.png' \) -exec cp {} "$2/" \;
+find "$1" -type f \( -name '*.ipa' -o -name '*.png' -o -name '*.mp4' \) -exec cp {} "$2/" \;
 echo "$sha" > "$2/COMMIT"
 git add "$2"
 git commit -qm "Save $2 from $sha"

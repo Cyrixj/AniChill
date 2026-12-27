@@ -6,53 +6,59 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct PlayerScreen: View {
-    @Environment(PlayerController.self) private var player
-    @Environment(AppSettings.self) private var settings
-    @Environment(SourceManager.self) private var sources
-    @Environment(AppModel.self) private var model
-    @Environment(DownloadManager.self) private var downloads
-    @State private var showsControls = true
-    @State private var hideTask: Task<Void, Never>?
-    @State private var panel: PanelKind?
-    @State private var scrub: Double?
-    @State private var bounce: (forward: Bool, id: UUID)?
-    @State private var isLocked = false
+    @Environment(PlayerController.self) var player
+    @Environment(AppSettings.self) var settings
+    @Environment(SourceManager.self) var sources
+    @Environment(AppModel.self) var model
+    @Environment(DownloadManager.self) var downloads
+    @State var showsControls = true
+    @State var hideTask: Task<Void, Never>?
+    @State var panel: PanelKind?
+    @State var scrub: Double?
+    @State var bounce: (forward: Bool, id: UUID)?
+    @State var isLocked = false
+    // Premiere only.
+    @State var openedEpisode: String?
+    @State var following: PlaybackItem?
+    @State var showsStory = false
+    @State var storyTask: Task<Void, Never>?
+    @State var turns = [false: 0.0, true: 0.0]
 
     /// Up and down sets brightness on the left and volume on the right. Holding the
     /// right side doubles the speed; holding the left and sliding looks for a place.
-    private enum Touch: Equatable { case waiting, ignored, level(SystemLevels.Kind), speeding, seeking, comparing }
-    @GestureState private var finger: DragGesture.Value?
-    @State private var touch: Touch?
-    @State private var holdTimer: Task<Void, Never>?
-    @State private var lastHold = Date.distantPast
-    @State private var touchStart = Date.distantPast
-    @State private var drift: CGFloat = 0
-    @State private var splitStart: CGFloat = 0
-    @State private var levelStart: (value: Double, offset: CGFloat)?
-    @State private var hold: (from: Double, to: Double)?
-    @State private var level: (kind: SystemLevels.Kind, value: Double)?
-    @State private var showsBoost = false
-    @State private var readoutTask: Task<Void, Never>?
+    enum Touch: Equatable { case waiting, ignored, level(SystemLevels.Kind), speeding, seeking, comparing }
+    @GestureState var finger: DragGesture.Value?
+    @State var touch: Touch?
+    @State var holdTimer: Task<Void, Never>?
+    @State var lastHold = Date.distantPast
+    @State var touchStart = Date.distantPast
+    @State var drift: CGFloat = 0
+    @State var splitStart: CGFloat = 0
+    @State var levelStart: (value: Double, offset: CGFloat)?
+    @State var hold: (from: Double, to: Double)?
+    @State var level: (kind: SystemLevels.Kind, value: Double)?
+    @State var showsBoost = false
+    @State var readoutTask: Task<Void, Never>?
     /// The whole display, and whether the camera cutout is on its left.
-    @State private var screen = CGSize.zero
-    @State private var cutoutOnLeft = true
+    @State var screen = CGSize.zero
+    @State var cutoutOnLeft = true
 
     enum PanelKind: String { case quality, tracks, source, episodes, more }
 
     /// Width of the empty bar on each side of the picture.
-    private var bar: CGFloat {
+    var bar: CGFloat {
         let size = player.videoSize, shape = size.height > 0 ? size.width / size.height : 16 / 9
         return (screen.width - screen.height * shape) / 2
     }
     /// Controls live in the bars when a finger fits there; otherwise they go over the picture.
-    private var usesBars: Bool { screen.width > screen.height && !player.fillsScreen && bar >= 64 }
+    var usesBars: Bool { !Theme.isPremiere && screen.width > screen.height && !player.fillsScreen && bar >= 64 }
 
-    private var tint: Color { PosterColors.shared.tint(player.item?.title.poster) }
-    private func open(_ kind: PanelKind) {
+    var tint: Color { PosterColors.shared.tint(player.item?.title.poster) }
+    func open(_ kind: PanelKind) {
         hideTask?.cancel()
         withAnimation(.spring(duration: 0.38, bounce: 0.12)) { panel = kind }
     }
-    private func closePanel() {
+    func closePanel() {
         withAnimation(.spring(duration: 0.3)) { panel = nil }
         keepControls()
     }
@@ -62,18 +68,19 @@ struct PlayerScreen: View {
             // Measured inside ignoresSafeArea, so the size includes the edges.
             Color.black.onGeometryChange(for: CGSize.self) { $0.size } action: { screen = $0; findCutout() }.ignoresSafeArea()
             PlayerSurface(view: player.surface).ignoresSafeArea()
+            if Theme.isPremiere, isOpening { openingCard.transition(.opacity) }
             subtitles
             touchLayer
             if case .failed(let reason) = player.phase { failure(reason) } else {
-                if player.phase.isBusy { busy }
-                if showsControls, !isLocked, panel == nil { if usesBars { barControls.transition(.opacity) } else { controls.transition(.opacity) } }
-                if isLocked, showsControls { unlock }
+                if player.phase.isBusy, !Theme.isPremiere { busy }
+                if Theme.isPremiere { premiereLayers } else if showsControls, !isLocked, panel == nil { if usesBars { barControls.transition(.opacity) } else { controls.transition(.opacity) } }
+                if isLocked, showsControls { if Theme.isPremiere { premiereUnlock.transition(.opacity) } else { unlock } }
             }
             if isComparing, panel == nil { compareHandle; if !isLocked { compareDone } }
-            if !isLocked, panel == nil { corner }
+            if !isLocked, panel == nil { if Theme.isPremiere { premiereCorner } else { corner } }
             if let panel { sidePanel(panel) }
             if let hold { holdReadout(hold.from, hold.to).transition(.opacity) }
-            if let level { levelReadout(level.kind, level.value).transition(.opacity) }
+            if let level { if Theme.isPremiere { levelMeter(level.kind, level.value).transition(.opacity) } else { levelReadout(level.kind, level.value).transition(.opacity) } }
             if showsBoost { boostBadge.transition(.opacity) }
             if let notice = player.notice {
                 Text(notice).font(.subheadline.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 10).glass().frame(maxHeight: .infinity, alignment: .top).padding(.top, 14)
@@ -83,8 +90,8 @@ struct PlayerScreen: View {
         .foregroundStyle(.white)
         .animation(.easeInOut(duration: 0.22), value: showsControls)
         .animation(.easeInOut(duration: 0.25), value: player.notice)
-        .statusBarHidden(!showsControls).persistentSystemOverlays(showsControls && !usesBars ? .automatic : .hidden)
-        .defersSystemGestures(on: usesBars ? .bottom : [])
+        .statusBarHidden(!showsControls).persistentSystemOverlays(showsControls && !usesBars && !Theme.isPremiere ? .automatic : .hidden)
+        .defersSystemGestures(on: usesBars || Theme.isPremiere ? .bottom : [])
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
             // The interface turns a moment after the device does.
             Task { try? await Task.sleep(nanoseconds: 500_000_000); findCutout() }
@@ -92,6 +99,7 @@ struct PlayerScreen: View {
         .task(id: player.item?.title.poster) { await PosterColors.shared.learn(player.item?.title.poster) }
         .task(id: player.item) {
             guard let item = player.item else { return }
+            if Theme.isPremiere { Task { await findFollowing(item) } }
             await model.guide.load(item.title, [item.episode.number])
             player.updateNowPlaying()
         }
@@ -105,14 +113,18 @@ struct PlayerScreen: View {
             player.setBoost(false)
             player.levels.detach()
             AppDelegate.rotate(landscape: false) }
-        .onChange(of: player.phase) { _, phase in if phase == .playing { keepControls() } else { hideTask?.cancel(); showsControls = true } }
+        .onChange(of: player.phase) { _, phase in
+            // Premiere stays calm while it buffers; only a real stop brings the controls.
+            if phase == .playing { keepControls() } else if !Theme.isPremiere || !phase.isBusy { hideTask?.cancel(); showsControls = true }
+            if Theme.isPremiere { phaseChanged(phase) }
+        }
         .accessibilityAction(.magicTap) { player.togglePlay() }
     }
 
     // MARK: Layers
 
     /// Options open beside the picture, which keeps playing in view.
-    private func sidePanel(_ kind: PanelKind) -> some View {
+    func sidePanel(_ kind: PanelKind) -> some View {
         GeometryReader { proxy in
             let isWide = proxy.size.width > proxy.size.height
             PlayerPanel(kind: kind, tint: tint, close: closePanel, open: open, lock: { closePanel(); isLocked = true })
@@ -125,9 +137,9 @@ struct PlayerScreen: View {
         .transition(.move(edge: .trailing).combined(with: .opacity)).zIndex(2)
     }
 
-    private static let panelWidth: CGFloat = 372
+    static let panelWidth: CGFloat = 372
 
-    private var touchLayer: some View {
+    var touchLayer: some View {
         HStack(spacing: 0) {
             side(forward: false)
             side(forward: true)
@@ -145,7 +157,7 @@ struct PlayerScreen: View {
     /// Milliseconds a finger rests on the right before the speed doubles.
     static let boostDelay: UInt64 = 70
 
-    private func fingerMoved(_ value: DragGesture.Value) {
+    func fingerMoved(_ value: DragGesture.Value) {
         let across = value.translation.width, up = -value.translation.height
         let onRight = value.startLocation.x > screen.width / 2
         drift = max(abs(across), abs(up))
@@ -202,12 +214,12 @@ struct PlayerScreen: View {
         }
     }
 
-    private func beginLevel(_ kind: SystemLevels.Kind, _ up: CGFloat) {
+    func beginLevel(_ kind: SystemLevels.Kind, _ up: CGFloat) {
         touch = .level(kind)
         levelStart = (player.levels.value(kind), up)
     }
 
-    private func held(onRight: Bool) {
+    func held(onRight: Bool) {
         guard !player.isLive else { touch = .ignored; return }
         // A tap would otherwise still count when the finger lifts.
         if onRight, player.phase == .playing {
@@ -224,7 +236,7 @@ struct PlayerScreen: View {
         }
     }
 
-    private func beginSeeking() {
+    func beginSeeking() {
         readoutTask?.cancel()
         touch = .seeking
         withAnimation(.easeOut(duration: 0.15)) {
@@ -235,7 +247,7 @@ struct PlayerScreen: View {
     }
 
     /// Letting go ends whatever the finger was doing, also when iOS cuts it short.
-    private func fingerLifted() {
+    func fingerLifted() {
         holdTimer?.cancel()
         let was = touch
         touch = nil
@@ -247,12 +259,12 @@ struct PlayerScreen: View {
         clearReadouts()
     }
 
-    private func show(_ kind: SystemLevels.Kind, _ value: Double) {
+    func show(_ kind: SystemLevels.Kind, _ value: Double) {
         readoutTask?.cancel()
         withAnimation(.easeOut(duration: 0.1)) { level = (kind, value) }
     }
 
-    private func clearReadouts() {
+    func clearReadouts() {
         readoutTask?.cancel()
         readoutTask = Task {
             let wait: UInt64 = ProcessInfo.processInfo.arguments.contains("-uitest") ? 5000 : 500
@@ -261,7 +273,7 @@ struct PlayerScreen: View {
         }
     }
 
-    private func levelReadout(_ kind: SystemLevels.Kind, _ value: Double) -> some View {
+    func levelReadout(_ kind: SystemLevels.Kind, _ value: Double) -> some View {
         HStack(spacing: 12) {
             Image(systemName: kind == .brightness ? "sun.max.fill" : value <= 0.001 ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.body.weight(.semibold)).frame(width: 26)
             ProgressLine(value: value, tint: tint).frame(width: 130)
@@ -272,18 +284,18 @@ struct PlayerScreen: View {
         .accessibilityElement(children: .ignore).accessibilityLabel("\(kind == .volume ? "Volume" : "Brightness") \(Int((value * 100).rounded()))%").accessibilityIdentifier("level-readout")
     }
 
-    private var boostBadge: some View {
+    var boostBadge: some View {
         HStack(spacing: 8) { Text("2×").font(.headline.weight(.heavy)); Image(systemName: "forward.fill").font(.subheadline) }
             .padding(.horizontal, 18).frame(height: 46).background(.black.opacity(0.72), in: Pill())
             .padding(.top, 18).frame(maxHeight: .infinity, alignment: .top).allowsHitTesting(false)
             .accessibilityElement(children: .ignore).accessibilityLabel("Double speed").accessibilityIdentifier("boost-badge")
     }
 
-    private func holdReadout(_ from: Double, _ to: Double) -> some View {
+    func holdReadout(_ from: Double, _ to: Double) -> some View {
         let change = Int((to - from).rounded())
         return VStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(clock(to)).font(.system(size: 30, weight: .heavy).width(.expanded).monospacedDigit())
+                Text(clock(to)).font(Theme.isPremiere ? .system(size: 32, weight: .bold).monospacedDigit() : .system(size: 30, weight: .heavy).width(.expanded).monospacedDigit())
                 Text((change < 0 ? "−" : "+") + clock(Double(abs(change)))).font(.headline.monospacedDigit()).foregroundStyle(Theme.link(tint))
             }
             ProgressLine(value: player.duration > 0 ? to / player.duration : 0, tint: tint).frame(width: 220)
@@ -292,10 +304,10 @@ struct PlayerScreen: View {
         .allowsHitTesting(false).accessibilityElement(children: .combine).accessibilityIdentifier("hold-readout")
     }
 
-    private func side(forward: Bool) -> some View {
+    func side(forward: Bool) -> some View {
         Color.clear.contentShape(Rectangle())
             .overlay {
-                if let bounce, bounce.forward == forward {
+                if let bounce, bounce.forward == forward, Theme.isPremiere { SeekRipple(forward: forward, seconds: settings.seekStep).id(bounce.id).transition(.opacity) } else if let bounce, bounce.forward == forward {
                     VStack(spacing: 6) {
                         Image(systemName: forward ? "forward.fill" : "backward.fill").font(.title2)
                         Text("\(settings.seekStep) seconds").font(.caption.weight(.bold))
@@ -317,7 +329,7 @@ struct PlayerScreen: View {
                 if panel != nil { closePanel(); return }
                 // Lifting the finger after a hold is not a tap.
                 guard Date().timeIntervalSince(lastHold) > 0.4, touch != .seeking else { return }
-                showsControls.toggle()
+                if showsStory { hideStory() } else { showsControls.toggle() }
                 if showsControls { keepControls() }
             }
             .accessibilityHidden(true)
@@ -325,10 +337,10 @@ struct PlayerScreen: View {
 
     // MARK: Before and after
 
-    private var isComparing: Bool { player.comparesPicture && player.isEnhancing }
+    var isComparing: Bool { player.comparesPicture && player.isEnhancing }
 
     /// Where the picture sits on the display.
-    private var picture: CGRect {
+    var picture: CGRect {
         let size = player.videoSize
         guard size.width > 0, size.height > 0 else { return CGRect(origin: .zero, size: screen) }
         let wide = screen.width / size.width, tall = screen.height / size.height, scale = player.fillsScreen ? max(wide, tall) : min(wide, tall)
@@ -336,14 +348,14 @@ struct PlayerScreen: View {
     }
 
     /// Moves the line, but never past the part of the picture that shows.
-    private func moveSplit(to x: CGFloat) {
+    func moveSplit(to x: CGFloat) {
         let left = max(0, picture.minX) + 16, right = min(screen.width, picture.maxX) - 16
         player.compareSplit = Double((min(right, max(left, x)) - picture.minX) / max(1, picture.width))
     }
 
-    private var splitX: CGFloat { picture.minX + picture.width * player.compareSplit }
+    var splitX: CGFloat { picture.minX + picture.width * player.compareSplit }
 
-    private var compareHandle: some View {
+    var compareHandle: some View {
         HStack(spacing: 8) {
             Text("Original").frame(width: 76, alignment: .trailing)
             Image(systemName: "chevron.left.chevron.right").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.ink).frame(width: 44, height: 44).background(.white, in: Circle())
@@ -357,14 +369,14 @@ struct PlayerScreen: View {
         .allowsHitTesting(false).ignoresSafeArea()
     }
 
-    private var compareDone: some View {
+    var compareDone: some View {
         Button("Done") { withAnimation { player.comparesPicture = false } }
             .font(.subheadline.weight(.bold)).foregroundStyle(Theme.ink).padding(.horizontal, 20).frame(height: 44).background(.white, in: Pill())
             .buttonStyle(PressStyle()).accessibilityIdentifier("compare-done")
             .position(x: min(screen.width, picture.maxX) - 58, y: max(picture.minY + 38, usesBars ? 0 : 130)).ignoresSafeArea()
     }
 
-    @ViewBuilder private var subtitles: some View {
+    @ViewBuilder var subtitles: some View {
         if let text = player.subtitleText ?? player.caption {
             GeometryReader { proxy in
                 Text(text).font(.system(size: max(15, min(proxy.size.width, proxy.size.height * 1.6) * 0.032) * settings.subtitleScale, weight: .semibold))
@@ -377,7 +389,7 @@ struct PlayerScreen: View {
         }
     }
 
-    private var busy: some View {
+    var busy: some View {
         VStack(spacing: 14) {
             ProgressView().controlSize(.large).tint(.white)
             if case .preparing(let text) = player.phase { Text(text).font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.8)) }
@@ -385,7 +397,7 @@ struct PlayerScreen: View {
         .allowsHitTesting(false)
     }
 
-    private func failure(_ reason: String) -> some View {
+    func failure(_ reason: String) -> some View {
         VStack(spacing: 18) {
             Image(systemName: "play.slash").font(.system(size: 38, weight: .light)).foregroundStyle(Theme.link(tint))
             Text(reason).font(.headline).multilineTextAlignment(.center).frame(maxWidth: 440)
@@ -398,14 +410,14 @@ struct PlayerScreen: View {
         .padding(24)
     }
 
-    private var unlock: some View {
+    var unlock: some View {
         Button { isLocked = false; keepControls() } label: { Label("Unlock", systemImage: "lock.open.fill").font(.headline).padding(.horizontal, 18).frame(minHeight: 48).glass(interactive: true) }
             .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 30)
     }
 
     // MARK: Controls
 
-    private var controls: some View {
+    var controls: some View {
         ZStack {
             LinearGradient(stops: [.init(color: .black.opacity(0.62), location: 0), .init(color: .clear, location: 0.32), .init(color: .clear, location: 0.58), .init(color: .black.opacity(0.78), location: 1)],
                            startPoint: .top, endPoint: .bottom).ignoresSafeArea().allowsHitTesting(false)
@@ -419,7 +431,7 @@ struct PlayerScreen: View {
         }
     }
 
-    private var topBar: some View {
+    var topBar: some View {
         HStack(spacing: 14) {
             Button { player.close() } label: { Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).frame(width: 48, height: 48).glass(in: Pill(), interactive: true).contentShape(Pill()) }
                 .buttonStyle(PressStyle()).accessibilityLabel("Close").accessibilityIdentifier("player-close")
@@ -440,7 +452,7 @@ struct PlayerScreen: View {
     }
 
     /// Saves the episode that is playing, then shows how far it is.
-    @ViewBuilder private var downloadButton: some View {
+    @ViewBuilder var downloadButton: some View {
         if player.isOffline {
             Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(Theme.link(tint)).frame(width: 46, height: 46).accessibilityLabel("Playing the downloaded episode")
         } else if let item = player.item, !player.isLive {
@@ -453,7 +465,7 @@ struct PlayerScreen: View {
         }
     }
 
-    private var transport: some View {
+    var transport: some View {
         HStack(spacing: 26) {
             control("backward.end.fill", "Previous episode", size: 21) { player.playNeighbour(-1) }.opacity(player.isLive ? 0 : 1)
             if !player.isLive { control("gobackward.\(settings.seekStep)", "Back \(settings.seekStep) seconds", size: 30) { player.seek(by: -Double(settings.seekStep)); keepControls() } }
@@ -468,7 +480,7 @@ struct PlayerScreen: View {
         .shadow(color: .black.opacity(0.35), radius: 8).padding(.bottom, 34)
     }
 
-    private var bottomBar: some View {
+    var bottomBar: some View {
         VStack(spacing: 0) {
             if player.isLive {
                 HStack(spacing: 7) { Circle().fill(Theme.danger).frame(width: 8, height: 8); Text("Live").font(.subheadline.weight(.bold)); Spacer() }.frame(height: 34)
@@ -495,7 +507,7 @@ struct PlayerScreen: View {
         .glass(in: Theme.box(28), tint: Color(hex: 0x1C182A).opacity(0.55))
     }
 
-    private var choices: some View {
+    var choices: some View {
         HStack(spacing: 24) {
             choice(player.qualityLabel) { open(.quality) }.accessibilityIdentifier("player-quality")
             choice("More") { open(.more) }.accessibilityIdentifier("player-more")
@@ -505,7 +517,7 @@ struct PlayerScreen: View {
         }
     }
 
-    private var timeline: some View {
+    var timeline: some View {
         HStack(spacing: 14) {
             Text(clock(scrub ?? player.position)).font(.footnote.weight(.semibold).monospacedDigit()).fixedSize().accessibilityIdentifier("player-time")
             GeometryReader { proxy in
@@ -533,7 +545,7 @@ struct PlayerScreen: View {
         }
     }
 
-    @ViewBuilder private var corner: some View {
+    @ViewBuilder var corner: some View {
         VStack(alignment: .trailing) {
             Spacer()
             if let left = player.nextCountdown {
@@ -554,7 +566,7 @@ struct PlayerScreen: View {
 
     /// Everything sits in the black bars, so no button covers the video. The
     /// main buttons go on the side without the camera cutout.
-    private var barControls: some View {
+    var barControls: some View {
         ZStack {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -580,9 +592,9 @@ struct PlayerScreen: View {
         .ignoresSafeArea()
     }
 
-    private var columnWidth: CGFloat { min(bar, 96) }
+    var columnWidth: CGFloat { min(bar, 96) }
 
-    private var sideTools: some View {
+    var sideTools: some View {
         VStack(spacing: 0) {
             sideControl("xmark", "Close") { player.close() }.accessibilityIdentifier("player-close")
             downloadButton
@@ -602,7 +614,7 @@ struct PlayerScreen: View {
         .padding(.vertical, 14).frame(width: columnWidth)
     }
 
-    private var sideTransport: some View {
+    var sideTransport: some View {
         VStack(spacing: 0) {
             if !player.isLive {
                 if player.item?.title.format != "MOVIE" { sideControl("list.bullet", "Episodes") { open(.episodes) }.accessibilityIdentifier("player-episodes") } else { Color.clear.frame(width: 46, height: 46) }
@@ -626,14 +638,14 @@ struct PlayerScreen: View {
         .padding(.vertical, 14).frame(width: columnWidth)
     }
 
-    private func sideControl(_ symbol: String, _ label: String, size: CGFloat = 19, action: @escaping () -> Void) -> some View {
+    func sideControl(_ symbol: String, _ label: String, size: CGFloat = 19, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).font(.system(size: size, weight: .semibold)).frame(width: 60, height: 46).contentShape(Rectangle()) }
             .buttonStyle(PressStyle()).accessibilityLabel(label)
     }
 
     /// A thin line low on the picture that thickens under a finger. It stays
     /// clear of the edge, where a swipe belongs to the system.
-    private var edgeTimeline: some View {
+    var edgeTimeline: some View {
         GeometryReader { proxy in
             let length = max(player.duration, 0.1), shown = player.duration > 0 ? min(1, max(0, (scrub ?? player.position) / length)) : 0
             ZStack(alignment: .bottomLeading) {
@@ -666,7 +678,7 @@ struct PlayerScreen: View {
         .accessibilityAdjustableAction { player.seek(by: $0 == .increment ? 10 : -10) }
     }
 
-    private func findCutout() {
+    func findCutout() {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         guard let side = scene?.interfaceOrientation, side.isLandscape else { return }
         withAnimation(.easeInOut(duration: 0.2)) { cutoutOnLeft = side == .landscapeRight }
@@ -674,35 +686,35 @@ struct PlayerScreen: View {
 
     // MARK: Pieces
 
-    private func control(_ symbol: String, _ label: String, size: CGFloat = 18, action: @escaping () -> Void) -> some View {
+    func control(_ symbol: String, _ label: String, size: CGFloat = 18, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).font(.system(size: size, weight: .semibold)).frame(width: 46, height: 46).contentShape(Rectangle()) }
             .buttonStyle(PressStyle()).accessibilityLabel(label)
     }
 
-    private func choice(_ label: String, action: @escaping () -> Void) -> some View {
+    func choice(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Text(label).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize().frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(PressStyle())
     }
 
-    private func keepControls() {
+    func keepControls() {
         showsControls = true
         hideTask?.cancel()
         hideTask = Task {
             // Interface tests are slower than fingers.
             let seconds: UInt64 = ProcessInfo.processInfo.arguments.contains("-uitest") ? 20 : 4
             try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
-            guard !Task.isCancelled, player.phase == .playing, panel == nil, !UIAccessibility.isVoiceOverRunning else { return }
+            guard !Task.isCancelled, player.phase == .playing, panel == nil, scrub == nil, !UIAccessibility.isVoiceOverRunning else { return }
             showsControls = false
         }
     }
 
-    private func clock(_ seconds: Double) -> String {
+    func clock(_ seconds: Double) -> String {
         guard seconds.isFinite else { return "0:00" }
         let total = Int(max(0, seconds)), hours = total / 3600
         return hours > 0 ? String(format: "%d:%02d:%02d", hours, total / 60 % 60, total % 60) : String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 
-private struct RoutePicker: UIViewRepresentable {
+struct RoutePicker: UIViewRepresentable {
     let tint: Color
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
@@ -765,7 +777,7 @@ private struct PlayerPanel: View {
             }
         }
         .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 6)
-        .background { Theme.box(32).fill(.ultraThinMaterial).overlay { Theme.box(32).fill(Theme.isCinema ? Color.black.opacity(0.86) : Color(hex: 0x14111F).opacity(0.72)) } }
+        .background { Theme.box(32).fill(.ultraThinMaterial).overlay { Theme.box(32).fill(Theme.isRed ? Color.black.opacity(0.86) : Color(hex: 0x14111F).opacity(0.72)) } }
         .overlay { Theme.box(32).stroke(.white.opacity(0.14), lineWidth: 1) }
         .clipShape(Theme.box(32))
         .fileImporter(isPresented: $showsFile, allowedContentTypes: [.item]) { if case .success(let url) = $0 { player.addSubtitle(file: url) } }
@@ -944,7 +956,7 @@ private struct PlayerPanel: View {
     }
 }
 
-private extension PlayerController {
+extension PlayerController {
     var qualityLabel: String {
         if let height = currentHeight { return quality == .auto ? "Auto, \(height)p" : "\(height)p" }
         return quality.label

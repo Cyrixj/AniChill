@@ -8,13 +8,14 @@ import UIKit
 actor ImageLoader {
     static let shared = ImageLoader()
 
-    private let memory = NSCache<NSString, UIImage>()
+    /// NSCache guards itself, so views can look in it without waiting.
+    nonisolated(unsafe) private let memory = NSCache<NSString, UIImage>()
     private var running: [String: Task<UIImage?, Never>] = [:]
     private let session: URLSession
     private static let disk = URLCache(memoryCapacity: 8 << 20, diskCapacity: 400 << 20, directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Artwork"))
 
     init() {
-        memory.totalCostLimit = 120 << 20
+        memory.totalCostLimit = 180 << 20
         let configuration = URLSessionConfiguration.default
         configuration.urlCache = Self.disk
         configuration.requestCachePolicy = .returnCacheDataElseLoad
@@ -23,9 +24,23 @@ actor ImageLoader {
         session = URLSession(configuration: configuration)
     }
 
+    // Sizes are rounded so neighbouring layouts share an entry.
+    private nonisolated static func bucket(_ pixels: CGFloat) -> CGFloat { max(160, (pixels / 160).rounded(.up) * 160) }
+
+    /// A copy that is already in memory: the right size, or the nearest other one to show meanwhile.
+    nonisolated func ready(_ address: String, maxPixels: CGFloat) -> (image: UIImage, isExact: Bool)? {
+        let wanted = Int(Self.bucket(maxPixels))
+        func hit(_ pixels: Int) -> UIImage? { memory.object(forKey: "\(pixels)|\(address)" as NSString) }
+        if let exact = hit(wanted) { return (exact, true) }
+        for step in 1...16 {
+            if let larger = hit(wanted + step * 160) { return (larger, true) }
+            if wanted - step * 160 >= 160, let smaller = hit(wanted - step * 160) { return (smaller, false) }
+        }
+        return nil
+    }
+
     func image(_ url: URL, maxPixels: CGFloat) async -> UIImage? {
-        // Sizes are rounded so neighbouring layouts share an entry.
-        let pixels = max(120, (maxPixels / 160).rounded(.up) * 160)
+        let pixels = Self.bucket(maxPixels)
         let key = "\(Int(pixels))|\(url.absoluteString)"
         if let hit = memory.object(forKey: key as NSString) { return hit }
         if let task = running[key] { return await task.value }
@@ -116,9 +131,15 @@ struct Artwork: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .onAppear { if image == nil { image = standIn(proxy.size)?.image } }
             .task(id: address) { await load(proxy.size) }
         }
         .accessibilityHidden(true)
+    }
+
+    /// Shown at once, so nothing blinks when a picture has been on screen before.
+    private func standIn(_ size: CGSize) -> (image: UIImage, isExact: Bool)? {
+        address.flatMap { ImageLoader.shared.ready($0, maxPixels: max(size.width, size.height) * scale) }
     }
 
     private func load(_ size: CGSize) async {
@@ -128,11 +149,15 @@ struct Artwork: View {
             return
         }
         failed = false
+        if let near = standIn(size) {
+            image = near.image
+            if near.isExact { return }
+        }
         let loaded = await ImageLoader.shared.image(url, maxPixels: max(size.width, size.height) * scale)
         guard !Task.isCancelled else { return }
         withAnimation(.easeOut(duration: 0.25)) {
-            image = loaded
-            failed = loaded == nil
+            image = loaded ?? image
+            failed = image == nil
         }
     }
 }

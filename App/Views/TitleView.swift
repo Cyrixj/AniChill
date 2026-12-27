@@ -5,29 +5,66 @@ import SwiftUI
 
 /// Everything about one title: artwork, facts, sources and episodes.
 struct TitleView: View {
-    @State private var title: Title
-    @State private var details: TitleDetails?
-    @State private var problem: String?
-    @State private var inWatchlist = false
-    @State private var isFavorite = false
-    @State private var progress: [Double: WatchProgress] = [:]
-    @State private var showsSummary = false
-    @State private var picker = EpisodePicker()
-    @State private var matching: InstalledModule?
-    @State private var selecting = false
-    @State private var selected: Set<String> = []
+    @State var title: Title
+    @State var details: TitleDetails?
+    @State var problem: String?
+    @State var inWatchlist = false
+    @State var isFavorite = false
+    @State var progress: [Double: WatchProgress] = [:]
+    @State var showsSummary = false
+    @State var picker = EpisodePicker()
+    @State var matching: InstalledModule?
+    @State var selecting = false
+    @State var selected: Set<String> = []
+    // Premiere only.
+    @State var section = ShowSection.episodes
+    @Environment(DownloadManager.self) var downloads
 
-    @Environment(AppModel.self) private var model
-    @Environment(AppSettings.self) private var settings
-    @Environment(SourceManager.self) private var sources
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.ground) private var ground
+    @Environment(AppModel.self) var model
+    @Environment(AppSettings.self) var settings
+    @Environment(SourceManager.self) var sources
+    @Environment(\.horizontalSizeClass) var sizeClass
+    @Environment(\.ground) var ground
 
     init(title: Title) { _title = State(initialValue: title) }
 
-    private var tint: Color { PosterColors.shared.tint(title.poster) }
+    var tint: Color { PosterColors.shared.tint(title.poster) }
 
     var body: some View {
+        Group { if Theme.isPremiere { premierePage } else { page } }
+        .foregroundStyle(Theme.text)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            // Premiere keeps this in the row under the buttons.
+            if !Theme.isPremiere { ToolbarItem(placement: .topBarTrailing) {
+                Button { Task { isFavorite = await model.toggle(.favorites, title) } } label: {
+                    Image(systemName: isFavorite ? "heart.fill" : "heart").contentTransition(.symbolEffect(.replace)).foregroundStyle(isFavorite ? Theme.link(tint) : Theme.text)
+                }
+                .accessibilityLabel(isFavorite ? "Remove from favorites" : "Add to favorites")
+            } }
+        }
+        .overlay(alignment: .bottom) { if selecting { selectionBar } }
+        .sheet(item: $matching) { module in
+            MatchPicker(title: title, module: module) { item in
+                Task {
+                    await sources.bind(title, to: item)
+                    await picker.select(module.id, title: title, sources: sources, settings: settings)
+                }
+            }
+        }
+        .task { await loadDetails() }
+        .task(id: title.poster) { await PosterColors.shared.learn(title.poster) }
+        .task(id: model.libraryVersion) { await loadLibrary() }
+        .task(id: title.malId) { await model.guide.loadKinds(title) }
+        .task(id: sources.enabled.map(\.id)) {
+            guard sources.loaded else { return }
+            await picker.start(title: title, sources: sources, settings: settings, lastModule: progress.values.max { $0.updatedAt < $1.updatedAt }?.moduleId)
+        }
+
+    }
+
+    var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 header
@@ -49,42 +86,14 @@ struct TitleView: View {
         .ignoresSafeArea(edges: .top)
         .scrollIndicators(.hidden)
         .background { Ambient(poster: title.poster) }
-        .foregroundStyle(Theme.text)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { Task { isFavorite = await model.toggle(.favorites, title) } } label: {
-                    Image(systemName: isFavorite ? "heart.fill" : "heart").contentTransition(.symbolEffect(.replace)).foregroundStyle(isFavorite ? Theme.link(tint) : Theme.text)
-                }
-                .accessibilityLabel(isFavorite ? "Remove from favorites" : "Add to favorites")
-            }
-        }
-        .overlay(alignment: .bottom) { if selecting { selectionBar } }
-        .sheet(item: $matching) { module in
-            MatchPicker(title: title, module: module) { item in
-                Task {
-                    await sources.bind(title, to: item)
-                    await picker.select(module.id, title: title, sources: sources, settings: settings)
-                }
-            }
-        }
-        .task { await loadDetails() }
-        .task(id: title.poster) { await PosterColors.shared.learn(title.poster) }
-        .task(id: model.libraryVersion) { await loadLibrary() }
-        .task(id: title.malId) { await model.guide.loadKinds(title) }
-        .task(id: sources.enabled.map(\.id)) {
-            guard sources.loaded else { return }
-            await picker.start(title: title, sources: sources, settings: settings, lastModule: progress.values.max { $0.updatedAt < $1.updatedAt }?.moduleId)
-        }
     }
 
     // MARK: Header
 
-    private var isWide: Bool { sizeClass == .regular }
+    var isWide: Bool { sizeClass == .regular }
 
     /// The cover melts into the page instead of ending at an edge.
-    private var header: some View {
+    var header: some View {
         VStack(alignment: Theme.isCinema ? .leading : .center, spacing: 8) {
             Artwork(address: isWide ? (title.banner ?? title.poster) : (title.poster ?? title.banner))
                 .containerRelativeFrame(.vertical) { height, _ in isWide ? min(520, height * 0.5) : min(430, height * 0.46) }
@@ -102,12 +111,12 @@ struct TitleView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var factLine: String {
+    var factLine: String {
         [title.genres.first ?? title.formatLabel, title.year.map(String.init), title.format == "MOVIE" ? "Movie" : title.episodes.map { $0 == 1 ? "1 episode" : "\($0) episodes" },
          title.score.map { "rated \($0)%" }].compactMap { $0 }.joined(separator: ", ")
     }
 
-    private var actions: some View {
+    var actions: some View {
         HStack(spacing: 12) {
             if needsSource {
                 Button { model.open(.sources) } label: { Label("Add a source", systemImage: "plus").frame(maxWidth: .infinity) }.buttonStyle(MainButtonStyle(tint: tint))
@@ -123,10 +132,10 @@ struct TitleView: View {
         .sensoryFeedback(.success, trigger: inWatchlist)
     }
 
-    private var needsSource: Bool { sources.loaded && title.sourceReference == nil && sources.enabled.allSatisfy(\.manifest.supportsLive) }
+    var needsSource: Bool { sources.loaded && title.sourceReference == nil && sources.enabled.allSatisfy(\.manifest.supportsLive) }
 
     /// The unfinished episode, or the first one not seen yet.
-    private var nextUp: SourceEpisode? {
+    var nextUp: SourceEpisode? {
         let episodes = picker.episodes
         if let latest = progress.values.max(by: { $0.updatedAt < $1.updatedAt }) {
             if !latest.watched, let same = episodes.first(where: { $0.number == latest.episode }) { return same }
@@ -135,7 +144,7 @@ struct TitleView: View {
         return episodes.first { progress[$0.number]?.watched != true } ?? episodes.first
     }
 
-    private var mainLabel: String {
+    var mainLabel: String {
         guard let next = nextUp else {
             if picker.isBusy { return "Finding episodes" }
             return title.status == "NOT_YET_RELEASED" ? "Not out yet" : "Not on this source"
@@ -145,12 +154,12 @@ struct TitleView: View {
         return (started ? "Continue episode " : "Watch episode ") + next.label
     }
 
-    private func playMain() {
+    func playMain() {
         guard let next = nextUp else { return }
         picker.play(next, title: title, model: model)
     }
 
-    private func story(_ summary: String) -> some View {
+    func story(_ summary: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(summary).font(.subheadline).foregroundStyle(Theme.text.opacity(0.85)).lineSpacing(4).lineLimit(showsSummary ? nil : 3)
             if summary.count > 140 {
@@ -160,7 +169,7 @@ struct TitleView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private var about: some View {
+    @ViewBuilder var about: some View {
         let other = [title.romaji, title.native].compactMap { $0 }.filter { $0 != title.name }
         let facts = [title.formatLabel, title.statusLabel, title.minutes.map { "\($0) min" }].compactMap { $0 }
         if !title.genres.isEmpty || !other.isEmpty {
@@ -186,7 +195,7 @@ struct TitleView: View {
         }
     }
 
-    private func related(_ relations: [RelatedTitle]) -> some View {
+    func related(_ relations: [RelatedTitle]) -> some View {
         Shelf(name: "Related") {
             ForEach(relations) { entry in
                 PosterCard(title: entry.title, caption: entry.relation.replacingOccurrences(of: "_", with: " ").capitalized, width: 132)
@@ -194,7 +203,7 @@ struct TitleView: View {
         }
     }
 
-    private var selectionBar: some View {
+    var selectionBar: some View {
         HStack(spacing: 14) {
             Button("Cancel") { selecting = false; selected = [] }.foregroundStyle(Theme.muted)
             Spacer()
@@ -213,16 +222,16 @@ struct TitleView: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
-    private var chosen: [SourceEpisode] { picker.episodes.filter { selected.contains($0.ref) } }
+    var chosen: [SourceEpisode] { picker.episodes.filter { selected.contains($0.ref) } }
 
-    private func mark(_ watched: Bool) {
+    func mark(_ watched: Bool) {
         let numbers = chosen.map(\.number)
         Task { await model.setWatched(watched, title: title, episodes: numbers) }
         withAnimation { selecting = false }
         selected = []
     }
 
-    private func download() {
+    func download() {
         if let module = picker.module, let ref = picker.itemRef { model.download(title, chosen, module: module, itemRef: ref, audio: picker.audio) }
         withAnimation { selecting = false }
         selected = []
@@ -230,7 +239,7 @@ struct TitleView: View {
 
     // MARK: Loading
 
-    private func loadDetails() async {
+    func loadDetails() async {
         guard details == nil else { return }
         if let id = title.catalogueId {
             do {
@@ -251,7 +260,7 @@ struct TitleView: View {
         }
     }
 
-    private func loadLibrary() async {
+    func loadLibrary() async {
         inWatchlist = (try? await model.store.contains(.watchlist, title.key)) ?? false
         isFavorite = (try? await model.store.contains(.favorites, title.key)) ?? false
         let saved = (try? await model.store.progress(for: title.key)) ?? []
@@ -375,7 +384,7 @@ final class EpisodePicker {
     }
 }
 
-private struct EpisodeSection: View {
+struct EpisodeSection: View {
     let title: Title
     let picker: EpisodePicker
     let progress: [Double: WatchProgress]
@@ -406,7 +415,7 @@ private struct EpisodeSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(title.format == "MOVIE" ? "Watch" : "Episodes").font(.sectionTitle).accessibilityAddTraits(.isHeader)
+                Text(title.format == "MOVIE" ? "Watch" : !Theme.isPremiere || picker.episodes.isEmpty ? "Episodes" : picker.episodes.count == 1 ? "1 episode" : "\(picker.episodes.count) episodes").font(.sectionTitle).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if picker.episodes.count > 1 {
                     if !showsMap {
@@ -562,6 +571,20 @@ struct EpisodeRow: View {
     }
 
     var body: some View {
+        Group { if Theme.isPremiere { film } else { row } }
+        .contextMenu {
+            if !selecting {
+                EpisodeActions(isStarted: !(progress?.watched ?? false) && (progress?.fraction ?? 0) > 0.01, record: downloads.record(titleKey: title.key, episode: episode.number),
+                               play: open, download: download, delete: { downloads.remove($0) })
+                Button(progress?.watched == true ? "Mark as not watched" : "Mark as watched", systemImage: progress?.watched == true ? "eye.slash" : "eye") {
+                    Task { await model.setWatched(progress?.watched != true, title: title, episodes: [episode.number]) }
+                }
+            }
+        } preview: { EpisodePreview(title: title, episode: episode, info: info, tint: tint) }
+
+    }
+
+    private var row: some View {
         HStack(spacing: 12) {
             Button(action: open) {
                 HStack(spacing: 14) {
@@ -599,15 +622,45 @@ struct EpisodeRow: View {
         .padding(.vertical, 8).padding(.leading, 8)
         .background(.white.opacity(isNext && !selecting ? 0.1 : 0), in: Theme.box(23))
         .overlay(alignment: .bottom) { if Theme.isCinema, !isNext { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 8) } }
-        .contextMenu {
-            if !selecting {
-                EpisodeActions(isStarted: !(progress?.watched ?? false) && (progress?.fraction ?? 0) > 0.01, record: downloads.record(titleKey: title.key, episode: episode.number),
-                               play: open, download: download, delete: { downloads.remove($0) })
-                Button(progress?.watched == true ? "Mark as not watched" : "Mark as watched", systemImage: progress?.watched == true ? "eye.slash" : "eye") {
-                    Task { await model.setWatched(progress?.watched != true, title: title, episodes: [episode.number]) }
+    }
+
+    /// Premiere: a larger picture, the name with its number, and what happens below.
+    private var film: some View {
+        let isWatched = progress?.watched == true, isStarted = !isWatched && (progress?.fraction ?? 0) > 0.01
+        let summary = info?.summary ?? episode.summary
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 13) {
+                Button(action: open) {
+                    HStack(spacing: 13) {
+                        EpisodePicture(title: title, episode: episode, tint: tint).frame(width: 142, height: 80)
+                            .overlay { if isWatched { Color.black.opacity(0.45) } }
+                            .overlay {
+                                Image(systemName: isWatched ? "checkmark" : "play.fill").font(.system(size: 12, weight: .heavy)).foregroundStyle(.white).offset(x: isWatched ? 0 : 1)
+                                    .frame(width: 32, height: 32).background(.black.opacity(0.5), in: Circle()).overlay { Circle().stroke(.white, lineWidth: 1.3) }
+                            }
+                            .overlay(alignment: .bottom) { if isStarted { ProgressLine(value: progress?.fraction ?? 0, tint: tint).padding(.horizontal, 6).padding(.bottom, 5) } }
+                            .clipShape(.rect(cornerRadius: 7, style: .continuous))
+                            .overlay { if isFiller { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.filler, lineWidth: 2) } }
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(name).font(.system(size: 15, weight: .semibold)).foregroundStyle(isWatched ? Theme.muted : Theme.text).lineLimit(2).multilineTextAlignment(.leading)
+                            HStack(spacing: 6) {
+                                if isFiller { Tag(text: "Filler", tint: Theme.filler) } else if model.guide.isRecap(title, episode.number) { Tag(text: "Recap") }
+                                Text(status).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(PressStyle()).accessibilityIdentifier("episode-\(episode.label)")
+                if selecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle").font(.title2).foregroundStyle(isSelected ? Theme.link(tint) : Theme.faint).contentTransition(.symbolEffect(.replace)).frame(width: 40).accessibilityHidden(true)
+                } else { DownloadBadge(record: downloads.record(titleKey: title.key, episode: episode.number), tint: tint, start: download) }
             }
-        } preview: { EpisodePreview(title: title, episode: episode, info: info, tint: tint) }
+            if let summary, !selecting { Text(summary).font(.footnote).foregroundStyle(Theme.muted).lineSpacing(1.5).lineLimit(3).multilineTextAlignment(.leading).padding(.trailing, 8) }
+        }
+        .padding(.leading, 8).padding(.vertical, 9)
+        .background { if isNext, !selecting { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.07)) } }
     }
 
     private var status: String {
