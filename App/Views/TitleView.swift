@@ -72,6 +72,7 @@ struct TitleView: View {
         .task { await loadDetails() }
         .task(id: title.poster) { await PosterColors.shared.learn(title.poster) }
         .task(id: model.libraryVersion) { await loadLibrary() }
+        .task(id: title.malId) { await model.guide.loadKinds(title) }
         .task(id: sources.enabled.map(\.id)) {
             guard sources.loaded else { return }
             await picker.start(title: title, sources: sources, settings: settings, lastModule: progress.values.max { $0.updatedAt < $1.updatedAt }?.moduleId)
@@ -554,6 +555,7 @@ struct EpisodeRow: View {
     @Environment(AppModel.self) private var model
     @Environment(DownloadManager.self) private var downloads
 
+    private var isFiller: Bool { model.guide.isFiller(title, episode.number) }
     private var name: String {
         if title.format == "MOVIE" { return EpisodeInfo.realName(episode.title) ?? title.name }
         return EpisodeInfo.realName(episode.title) ?? "Episode \(episode.label)"
@@ -573,9 +575,13 @@ struct EpisodeRow: View {
                         }
                     }
                     .clipShape(Theme.box(15))
+                    .overlay { if isFiller { Theme.box(15).strokeBorder(Theme.filler, lineWidth: 2) } }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(progress?.watched == true ? Theme.muted : Theme.text).lineLimit(2).multilineTextAlignment(.leading)
-                        Text(status).font(.caption).foregroundStyle(Theme.muted)
+                        HStack(spacing: 6) {
+                            if isFiller { Tag(text: "Filler", tint: Theme.filler) } else if model.guide.isRecap(title, episode.number) { Tag(text: "Recap") }
+                            Text(status).font(.caption).foregroundStyle(Theme.muted)
+                        }
                         if let progress, !progress.watched, progress.fraction > 0.01 { ProgressLine(value: progress.fraction, tint: tint).padding(.top, 3) }
                     }
                     Spacer(minLength: 0)

@@ -10,7 +10,7 @@ AniChill hosts no video and ships with one source of its own: **Open Cinema**, a
 |---|---|
 | `Sources/SourceEngine` | Repositories and signatures, module packages, permissions, network policy, JavaScript host |
 | `Sources/MediaCore` | HLS inspection, stream order, recovery steps, subtitles, download queue rules |
-| `Sources/LibraryCore` | Kitsu and AniSkip clients, title matching, SQLite library |
+| `Sources/LibraryCore` | Kitsu, AniSkip and Jikan clients, title matching, SQLite library |
 | `App` | SwiftUI interface, AVPlayer controller, download transfers |
 | `Modules/open-cinema` | Source of the built-in module; `Tools/pack_module.sh open-cinema` packs it |
 | `Fixtures/media` | Generated test streams, served by `Tools/fixture_server.py` |

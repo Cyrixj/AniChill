@@ -21,6 +21,8 @@ enum Theme {
     static let ink = Color(hex: 0x181322)
     static let warning = Color(hex: 0xF0B36A)
     static let danger = Color(hex: 0xF2817C)
+    /// Marks filler episodes, in every look.
+    static let filler = Color(hex: 0xFF9A2E)
 
     /// The accent as small text or a thin icon. Cinema's red needs more light there.
     static var mark: Color { link(accent) }

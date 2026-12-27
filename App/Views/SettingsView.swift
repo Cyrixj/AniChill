@@ -50,7 +50,7 @@ struct SettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("AniChill \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")").font(.footnote.weight(.semibold))
-                    Text("Titles and artwork from Kitsu. Opening and ending times from AniSkip. AniChill hosts no video; sources are chosen by you.").font(.caption).foregroundStyle(Theme.faint)
+                    Text("Titles and artwork from Kitsu. Opening and ending times from AniSkip. Filler marks from MyAnimeList through Jikan. AniChill hosts no video; sources are chosen by you.").font(.caption).foregroundStyle(Theme.faint)
                 }
             }
             .frame(maxWidth: 760).padding(Theme.gutter).frame(maxWidth: .infinity)

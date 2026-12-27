@@ -105,6 +105,26 @@ final class LibraryCoreTests: XCTestCase {
         XCTAssertTrue(marks[0].isOpening)
     }
 
+    func testFillerReading() async throws {
+        let json = Data("""
+        {"pagination":{"last_visible_page":3,"has_next_page":true},"data":[{"mal_id":25,"title":"A","filler":false,"recap":false},
+          {"mal_id":26,"title":"B","filler":true,"recap":false},{"mal_id":27,"title":"C","filler":false,"recap":true,"score":null}]}
+        """.utf8)
+        let page = try XCTUnwrap(FillerClient.decode(json))
+        XCTAssertEqual(page.kinds, EpisodeKinds(filler: [26], recap: [27]))
+        XCTAssertTrue(page.hasMore)
+        XCTAssertNil(FillerClient.decode(Data("<html>busy</html>".utf8)))
+
+        // Marks that were read before need no connection.
+        let store = try LibraryStore(url: nil)
+        try await store.cache("filler:20", JSONEncoder().encode(page.kinds))
+        let client = FillerClient(store: store), found = Found()
+        let isComplete = await client.kinds(malId: 20, isFinished: true) { await found.set($0) }
+        XCTAssertTrue(isComplete)
+        let kinds = await found.kinds
+        XCTAssertEqual(kinds?.filler, [26])
+    }
+
     func testCatalogueReading() throws {
         let json = Data("""
         {"data":{"id":"1","type":"anime","attributes":{"synopsis":" Text ","titles":{"en":"Cowboy Bebop","en_jp":"Cowboy Bebop","ja_jp":"カウボーイビバップ","th_th":null},
@@ -186,5 +206,24 @@ final class LibraryCoreTests: XCTestCase {
             let page = try await client.browse(BrowseFilter(genres: [genre]))
             XCTAssertGreaterThan(page.titles.count, 5, genre)
         }
+    }
+}
+
+private actor Found {
+    var kinds: EpisodeKinds?
+    func set(_ value: EpisodeKinds) { kinds = value }
+}
+
+/// Reads the real service, so it runs only when CI sets ANICHILL_LIVE=1.
+final class LiveFillerTests: XCTestCase {
+    func testNarutoHasFiller() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ANICHILL_LIVE"] == "1", "live tests are off")
+        let found = Found()
+        let isComplete = await FillerClient().kinds(malId: 20, isFinished: true) { await found.set($0) }
+        let kinds = await found.kinds
+        print("LIVE filler: complete \(isComplete), \(kinds?.filler.sorted() ?? []), recaps \(kinds?.recap.sorted() ?? [])")
+        XCTAssertTrue(isComplete)
+        XCTAssertGreaterThan(kinds?.filler.count ?? 0, 50)
+        XCTAssertFalse(kinds?.filler.contains(1) ?? true)
     }
 }

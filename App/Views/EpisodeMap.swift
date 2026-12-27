@@ -50,8 +50,19 @@ struct EpisodeMap: View {
                 .frame(maxWidth: .infinity)
                 if blocks > 1 { index.frame(width: 44) }
             }
-            Button { number = ""; asksNumber = true } label: { Chip(text: "Go to episode", symbol: "magnifyingglass") }
-                .buttonStyle(PressStyle()).accessibilityIdentifier("go-to-episode")
+            HStack(spacing: 8) {
+                Button { number = ""; asksNumber = true } label: { Chip(text: "Go to episode", symbol: "magnifyingglass") }
+                    .buttonStyle(PressStyle()).accessibilityIdentifier("go-to-episode")
+                Spacer(minLength: 0)
+                let fillers = model.guide.fillerCount(title, among: episodes)
+                if fillers > 0 {
+                    HStack(spacing: 7) {
+                        Theme.box(4).strokeBorder(Theme.filler, lineWidth: 2).frame(width: 14, height: 14)
+                        Text("Filler, \(fillers) episode\(fillers == 1 ? "" : "s")").font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
+                    }
+                    .accessibilityElement(children: .combine).accessibilityIdentifier("filler-count")
+                }
+            }
         }
         .frame(maxWidth: 560).frame(maxWidth: .infinity).padding(.horizontal, Theme.gutter)
         // Names and pictures for the menu that opens when a square is held.
@@ -90,14 +101,14 @@ struct EpisodeMap: View {
         let isPicked = selected.contains(episode.ref), isNext = episode.ref == next?.ref
         let isFull = selecting ? isPicked : isNext
         let started = !isWatched && (state?.fraction ?? 0) > 0.01
-        let shape = Theme.box(12)
+        let shape = Theme.box(12), isFiller = model.guide.isFiller(title, episode.number)
         return Button {
             if selecting { if selected.remove(episode.ref) == nil { selected.insert(episode.ref) } }
             else if shown?.ref == episode.ref { play(episode) }
             else { withAnimation(.easeOut(duration: 0.2)) { focus = episode.ref } }
         } label: {
             shape.fill(isFull ? AnyShapeStyle(tint) : isWatched ? AnyShapeStyle(Theme.isCinema ? Color(hex: 0x3A0F14) : tint.opacity(0.2)) : AnyShapeStyle(Color.white.opacity(0.03)))
-                .overlay { if !isFull, !isWatched { shape.strokeBorder(.white.opacity(0.28), lineWidth: Theme.isCinema ? 1 : 1.5) } }
+                .overlay { if isFiller { shape.strokeBorder(Theme.filler, lineWidth: 2) } else if !isFull, !isWatched { shape.strokeBorder(.white.opacity(0.28), lineWidth: Theme.isCinema ? 1 : 1.5) } }
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     Text(episode.label).font(.system(size: 14, weight: isFull ? .heavy : .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 3)
@@ -108,7 +119,8 @@ struct EpisodeMap: View {
                     else if started, !isFull { ProgressLine(value: state?.fraction ?? 0, tint: tint).padding(.horizontal, 9).padding(.bottom, 6) }
                 }
                 .overlay { if !selecting, shown?.ref == episode.ref {
-                        if Theme.isCinema { shape.stroke(isFull ? tint : .white, lineWidth: 1.5).padding(-2.5) } else { shape.strokeBorder(.white, lineWidth: 2.5) }
+                        // Around the square, so a filler's orange outline stays in view.
+                        if Theme.isCinema || isFiller { shape.stroke(isFull ? tint : .white, lineWidth: 1.5).padding(-2.5) } else { shape.strokeBorder(.white, lineWidth: 2.5) }
                     } }
                 .contentShape(shape)
         }
@@ -122,7 +134,7 @@ struct EpisodeMap: View {
             }
         } preview: { EpisodePreview(title: title, episode: model.guide.described(title, episode), info: model.guide.info(title, episode.number), tint: tint) }
         .accessibilityIdentifier("cell-\(episode.label)")
-        .accessibilityLabel(["Episode \(episode.label)", isWatched ? "watched" : started ? "started" : nil, isSaved ? "saved" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel(["Episode \(episode.label)", isFiller ? "filler" : nil, isWatched ? "watched" : started ? "started" : nil, isSaved ? "saved" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(isPicked || (!selecting && shown?.ref == episode.ref) ? .isSelected : [])
     }
 

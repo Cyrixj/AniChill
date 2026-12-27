@@ -74,6 +74,12 @@ Version 1.8.0 adds a second look, Cinema, next to the original one (Settings, Ap
 
 Version 1.8.0. Holding an episode in the list, in the map or in the player's Episodes panel offers Play and Download (or Delete download when it is saved).
 
+## Filler episodes
+
+Version 1.9.0, asked for by the owner. Filler gets an orange outline in the map, and an orange outline with a "Filler" label in the list and in the player. The marks are MyAnimeList's, read through the public Jikan service and kept on the phone for two weeks (two days for a running show). A show without a MyAnimeList number, or a source that numbers episodes differently, has no or wrong marks. The interface tests use made-up marks; `LiveFillerTests` reads the real ones for Naruto.
+
+The app icon is now red and black, like the Cinema look.
+
 ## Known limits
 
 - AniList was removed completely, sign-in and catalogue. Kitsu replaces it. Kitsu lists the next broadcast for only a few shows, so the schedule is short; it has no list of recently aired episodes and no recommendations, so "More like this" is based on shared genres.

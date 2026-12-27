@@ -11,7 +11,48 @@ final class EpisodeGuide {
     @ObservationIgnored private var pages: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private let client: CatalogueClient
 
-    init(client: CatalogueClient) { self.client = client }
+    private var kinds: [String: EpisodeKinds] = [:]
+    @ObservationIgnored private var readings: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private let fillers: FillerClient
+
+    init(client: CatalogueClient, fillers: FillerClient) {
+        self.client = client
+        self.fillers = fillers
+    }
+
+    // MARK: Filler
+
+    func isFiller(_ title: Title, _ number: Double) -> Bool { number == number.rounded() && kinds[title.key]?.filler.contains(Int(number)) == true }
+    func isRecap(_ title: Title, _ number: Double) -> Bool { number == number.rounded() && kinds[title.key]?.recap.contains(Int(number)) == true }
+    func fillerCount(_ title: Title, among episodes: [SourceEpisode]) -> Int {
+        guard let filler = kinds[title.key]?.filler, !filler.isEmpty else { return 0 }
+        return episodes.reduce(0) { $0 + (filler.contains(Int($1.number)) && $1.number == $1.number.rounded() ? 1 : 0) }
+    }
+
+    /// Finds out which episodes are filler. Shows without a MyAnimeList number have no marks.
+    func loadKinds(_ title: Title) async {
+        #if DEBUG
+        // Interface tests use a made-up long show, so its marks are made up too.
+        if ProcessInfo.processInfo.arguments.contains("-longshow") {
+            kinds[title.key] = EpisodeKinds(filler: Set([26, 97] + Array(101...106) + Array(290...295) + Array(349...352)), recap: [27])
+            return
+        }
+        #endif
+        guard title.format != "MOVIE", let id = title.malId else { return }
+        if let running = readings[title.key] { await running.value; return }
+        let key = title.key, isFinished = title.status == "FINISHED"
+        let task = Task {
+            let isComplete = await fillers.kinds(malId: id, isFinished: isFinished) { found in await self.keep(found, for: key) }
+            // Another visit tries again.
+            if !isComplete { readings[key] = nil }
+        }
+        readings[key] = task
+        await task.value
+    }
+
+    private func keep(_ found: EpisodeKinds, for key: String) { kinds[key] = found }
+
+    // MARK: Names and pictures
 
     func info(_ title: Title, _ number: Double) -> EpisodeInfo? {
         guard title.format != "MOVIE", number == number.rounded() else { return nil }

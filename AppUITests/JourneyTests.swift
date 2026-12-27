@@ -252,6 +252,9 @@ final class JourneyTests: XCTestCase {
         app.buttons["Watched state"].tap()
         app.buttons["Mark as watched"].tap()
         sleep(2)
+        XCTAssertTrue(app.buttons["cell-290"].label.contains("filler"), "filler episodes are marked")
+        XCTAssertFalse(app.buttons["cell-289"].label.contains("filler"))
+        XCTAssertTrue(app.descendants(matching: .any)["filler-count"].firstMatch.label.contains("18 episodes"))
         shot("50-episode-map")
         app.buttons["block-7"].tap()
         XCTAssertTrue(app.buttons["cell-366"].waitForExistence(timeout: 5))
@@ -271,6 +274,9 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["cell-350"].waitForNonExistence(timeout: 5), "list view")
         sleep(1)
         shot("53-episode-list")
+        for _ in 0..<4 where !app.buttons["episode-349"].isHittable { app.swipeUp() }
+        sleep(1)
+        shot("53b-filler-list")
     }
 
     func testCinemaLook() {
@@ -332,6 +338,9 @@ final class JourneyTests: XCTestCase {
         app.buttons["block-0"].tap()
         sleep(1)
         shot("62b-cinema-map")
+        app.buttons["block-2"].tap()
+        sleep(1)
+        shot("62c-cinema-filler")
 
         // The look is still there after a restart.
         app.terminate()

@@ -56,7 +56,7 @@ final class AppModel {
             store = try! LibraryStore(url: nil)
         }
         metadata = CatalogueClient(store: store)
-        guide = EpisodeGuide(client: metadata)
+        guide = EpisodeGuide(client: metadata, fillers: FillerClient(store: store))
         sources = SourceManager(store: store, folder: support.appendingPathComponent("Modules"))
         player = PlayerController(settings: settings)
         downloads = DownloadManager(store: store, settings: settings, folder: support.appendingPathComponent("Downloads"),

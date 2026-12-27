@@ -903,13 +903,17 @@ private struct PlayerPanel: View {
         let title = player.item?.title
         let episode = title.map { model.guide.described($0, source) } ?? source
         let name = EpisodeInfo.realName(episode.title), isOn = source.ref == player.item?.episode.ref
+        let isFiller = title.map { model.guide.isFiller($0, source.number) } ?? false
         return Button(action: action) {
             HStack(spacing: 12) {
                 EpisodePicture(title: title, episode: episode, tint: tint, numberSize: 19).frame(width: 84, height: 48).clipShape(Theme.box(11))
-                    .overlay { if isOn { Theme.box(11).stroke(tint, lineWidth: 2) } }
+                    .overlay { if isFiller { Theme.box(11).strokeBorder(Theme.filler, lineWidth: 2) } else if isOn { Theme.box(11).stroke(tint, lineWidth: 2) } }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name ?? "Episode \(episode.label)").font(.subheadline.weight(isOn ? .bold : .medium)).foregroundStyle(isOn ? Theme.link(tint) : Theme.text).lineLimit(2).multilineTextAlignment(.leading)
-                    if name != nil { Text("Episode \(episode.label)").font(.caption).foregroundStyle(Theme.muted) }
+                    HStack(spacing: 6) {
+                        if isFiller { Tag(text: "Filler", tint: Theme.filler) }
+                        if name != nil { Text("Episode \(episode.label)").font(.caption).foregroundStyle(Theme.muted) }
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -927,6 +931,7 @@ private struct PlayerPanel: View {
 
     private func loadEpisodes() async {
         guard let item = player.item else { return }
+        Task { await model.guide.loadKinds(item.title) }
         isLoading = true
         defer { isLoading = false }
         if let found = try? await sources.episodes(item.itemRef, in: item.moduleId), !found.isEmpty {
