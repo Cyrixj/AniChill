@@ -1,4 +1,5 @@
 import LibraryCore
+import SourceEngine
 import SwiftUI
 
 enum ShowSection: Hashable { case episodes, similar, about }

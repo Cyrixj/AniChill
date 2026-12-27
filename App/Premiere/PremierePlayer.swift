@@ -1,5 +1,6 @@
 import LibraryCore
 import MediaCore
+import SourceEngine
 import SwiftUI
 
 extension PlayerScreen {
