@@ -39,17 +39,21 @@ extension HomeView {
     var premierePage: some View {
         GeometryReader { page in
             let width = min(page.size.width - 40, 430), height = min(width * 1.38, page.size.height * 0.68), top = page.safeAreaInsets.top
+            ScrollViewReader { reader in
             ScrollView {
                 VStack(spacing: 0) {
                     if let kind { KindPage(kind: kind, width: width, height: height, header: header, saved: saved, opening: opening, play: watch, keep: keep).id(kind).transition(.opacity) } else {
                         LazyVStack(alignment: .leading, spacing: 30) { everything(width, height) }.transition(.opacity)
                     }
                 }
-                .padding(.top, 108).padding(.bottom, 26)
+                .padding(.top, 108).padding(.bottom, 26).id("top")
                 .onGeometryChange(for: CGFloat.self) { top - $0.frame(in: .global).minY } action: { header.moved(to: $0) }
             }
             .scrollIndicators(.hidden)
             .refreshable { await load(force: true) }
+            .onChange(of: kind) { _, _ in reader.scrollTo("top", anchor: .top) }
+            .onChange(of: model.topRequests) { _, _ in if model.tab == .home { withAnimation(.smooth(duration: 0.5)) { reader.scrollTo("top", anchor: .top) } } }
+            }
         }
         .background { if kind == nil { Ambient(poster: (spotlights.first { $0.id == front } ?? spotlights.first)?.poster, dim: 0.34, reach: 0.72) } else { Theme.ground.ignoresSafeArea() } }
         .overlay(alignment: .top) { HomeHeader(state: header, kind: $kind) }
@@ -161,7 +165,10 @@ private struct HomeHeader: View {
         .foregroundStyle(.white).padding(.leading, 20).padding(.trailing, 12).padding(.top, 4).padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            Rectangle().fill(.ultraThinMaterial).overlay { Color.black.opacity(0.42) }.opacity(state.cover).ignoresSafeArea(edges: .top)
+            Rectangle().fill(.ultraThinMaterial).overlay { Color.black.opacity(0.42) }
+                // Ends softly instead of at an edge.
+                .mask { LinearGradient(stops: [.init(color: .black, location: 0.8), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+                .padding(.bottom, -18).opacity(state.cover).ignoresSafeArea(edges: .top).allowsHitTesting(false)
         }
     }
 

@@ -145,6 +145,8 @@ enum IntroScene {
 
 struct IntroView: View {
     let playsSound: Bool
+    /// Whether the page underneath has something to show.
+    let isReady: () -> Bool
     /// The screen starts to open.
     let opens: () -> Void
     let done: () -> Void
@@ -156,7 +158,9 @@ struct IntroView: View {
 
     var body: some View {
         TimelineView(.animation) { line in
-            let time = still ? IntroScene.open - 0.1 : start.map { line.date.timeIntervalSince($0) } ?? 0
+            // Holds on the finished mark until it is time to open.
+            let elapsed = start.map { line.date.timeIntervalSince($0) } ?? 0
+            let time = still ? IntroScene.open - 0.1 : hasOpened ? elapsed : min(elapsed, IntroScene.open)
             Canvas { context, size in IntroScene.draw(context, size, time) }
         }
         .opacity(isLeaving ? 0 : 1)
@@ -183,12 +187,19 @@ struct IntroView: View {
         guard !hasOpened else { return }
         hit.impactOccurred(intensity: 0.9)
         try? await Task.sleep(nanoseconds: UInt64((IntroScene.open - IntroScene.cut) * 1_000_000_000))
+        // On a slow connection the first page gets a moment more, but never long.
+        var waited = 0.0
+        while !hasOpened, !isReady(), waited < 1.8 {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            waited += 0.05
+        }
         guard !hasOpened else { return }
         soft.impactOccurred(intensity: 0.7)
         await open()
     }
 
     private func open() async {
+        start = Date().addingTimeInterval(-IntroScene.open)
         hasOpened = true
         opens()
         try? await Task.sleep(nanoseconds: UInt64((IntroScene.end - IntroScene.open + 0.03) * 1_000_000_000))
@@ -199,7 +210,6 @@ struct IntroView: View {
     private func skip() {
         guard !hasOpened else { return }
         if still { leave(); return }
-        start = Date().addingTimeInterval(-IntroScene.open)
         Self.sound?.setVolume(0, fadeDuration: 0.4)
         Task { await open() }
     }

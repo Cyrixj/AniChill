@@ -415,7 +415,7 @@ struct EpisodeSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(title.format == "MOVIE" ? "Watch" : !Theme.isPremiere || picker.episodes.isEmpty ? "Episodes" : picker.episodes.count == 1 ? "1 episode" : "\(picker.episodes.count) episodes").font(.sectionTitle).accessibilityAddTraits(.isHeader)
+                Text(title.format == "MOVIE" ? "Watch" : !Theme.isPremiere ? "Episodes" : picker.episodes.isEmpty ? "" : picker.episodes.count == 1 ? "1 episode" : "\(picker.episodes.count) episodes").font(.sectionTitle).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if picker.episodes.count > 1 {
                     if !showsMap {

@@ -40,7 +40,7 @@ extension TitleView {
     /// grows when it is pulled.
     private func hero(_ page: CGSize, top: CGFloat) -> some View {
         let height = isWide ? page.height * 0.55 : min(page.width * 1.22, (page.height + top) * 0.6)
-        return VStack(alignment: .leading, spacing: 0) {
+        return ZStack(alignment: .bottomLeading) {
             Artwork(address: isWide ? (title.banner ?? title.poster) : (title.poster ?? title.banner)).frame(width: page.width, height: height)
                 .overlay { LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.28)) }
                 .mask { LinearGradient(stops: [.init(color: .black, location: 0.46), .init(color: .black.opacity(0.42), location: 0.74), .init(color: .clear, location: 0.98)], startPoint: .top, endPoint: .bottom) }
@@ -63,7 +63,7 @@ extension TitleView {
                     Text("Next episode airs \(at.formatted(.relative(presentation: .named)))").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
                 }
             }
-            .padding(.horizontal, Theme.gutter).padding(.top, -height * 0.3).frame(maxWidth: 760, alignment: .leading)
+            .padding(.horizontal, Theme.gutter).padding(.bottom, 2).frame(maxWidth: 760, alignment: .leading)
         }
     }
 
@@ -167,7 +167,12 @@ extension TitleView {
                         }
                     }
                 }
-                if !details.recommendations.isEmpty { PosterGrid(items: details.recommendations) { FilmCard(title: $0, row: "similar", width: nil) } }
+                if !details.recommendations.isEmpty {
+                    VStack(alignment: .leading, spacing: 11) {
+                    RowHeader(name: "You may also like")
+                    PosterGrid(items: details.recommendations) { FilmCard(title: $0, row: "similar", width: nil) }
+                    }
+                }
             }
         } else if details == nil, problem == nil, title.catalogueId != nil { FilmRowSkeleton() } else {
             Notice(symbol: "sparkles.tv", title: "Nothing alike yet", message: "The catalogue doesn't list related shows for this one.")

@@ -72,6 +72,20 @@ Version 1.8.0 adds a second look, Cinema, next to the original one (Settings, Ap
 
 Version 1.9.1 replaces Cinema's text-only tab bar, which the owner found confusing, with a floating plate: an icon and a name for every tab, and solid red behind the open one.
 
+## Premiere, the look of version 2.0
+
+The owner asked for a complete redesign with the feel of a large streaming service and a short opening, and left the design open. Premiere is a third look beside Original and Cinema. The app opens in it once after the update (`metPremiere`); after that the choice in Settings, Appearance stands.
+
+- Its theme is the cut through the app icon (`Blade`, 32 degrees): the opening, the loading mark, the section marker, the ranking numbers and the genre tiles use it. Nothing is taken from another service: no names, marks, sounds or artwork.
+- `Intro.swift` draws the opening from the time alone, so any moment can be rendered in a test. It lasts 2.15 seconds, a tap skips it, Reduce Motion gets a fade, and Settings can turn it or its sound off. The sound follows the silent switch and stays off while other audio plays.
+- Home (`PremiereHome.swift`): a spotlight that leans with the phone, a header that turns to frosted glass, Series and Movies in place, and rows that load when they are reached.
+- Pages grow out of the card that opened them on iOS 18 and later (`CardOrigin`, `GrowsFromCard`).
+- The show page has sections (Episodes, More like this, About). The episode map, filler marks and selecting are the shared ones.
+- The player (`PremierePlayer.swift`) has a title card while a stream opens, labelled buttons, openings and endings marked on the timeline, a pause page after five seconds and a card for the next episode. Touch controls are the shared ones. The side bars stay in the other two looks.
+- `ImageLoader.ready` hands out pictures already in memory at once, so nothing blinks when going back. `CADisableMinimumFrameDurationOnPhone` allows 120 Hz.
+
+CI records `PremiereTests/testMotion` on video (`screenshots/motion.mp4` on `ci-outputs`).
+
 ## Holding an episode
 
 Version 1.8.0. Holding an episode in the list, in the map or in the player's Episodes panel offers Play and Download (or Delete download when it is saved).

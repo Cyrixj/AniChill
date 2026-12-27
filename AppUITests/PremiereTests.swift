@@ -42,6 +42,10 @@ final class PremiereTests: XCTestCase {
         XCTFail("video never started")
     }
 
+    private func waitForEpisodes() {
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'play-main' AND label CONTAINS 'episode 1'")).firstMatch.waitForExistence(timeout: 30), "episodes are found")
+    }
+
     private func open(_ query: String) {
         app.buttons["tab-Search"].tap()
         app.searchFields.firstMatch.tap()
@@ -68,6 +72,7 @@ final class PremiereTests: XCTestCase {
         XCTAssertTrue(app.buttons["Show everything"].waitForExistence(timeout: 5))
         sleep(6)
         shot("71-home-movies")
+        XCTAssertTrue(app.buttons["Add to watchlist"].firstMatch.isHittable, "a new choice starts at the top")
         app.buttons["Show everything"].tap()
         XCTAssertTrue(app.buttons["kind-Series"].waitForExistence(timeout: 5))
         app.buttons["tab-Discover"].tap()
@@ -82,11 +87,12 @@ final class PremiereTests: XCTestCase {
         sleep(2)
         shot("73b-search-results")
         show.tap()
-        XCTAssertTrue(app.buttons["episode-1"].waitForExistence(timeout: 30))
+        waitForEpisodes()
         sleep(2)
         shot("74-show")
         app.buttons["Add to watchlist"].firstMatch.tap()
         app.swipeUp()
+        XCTAssertTrue(app.buttons["episode-1"].waitForExistence(timeout: 10))
         sleep(2)
         shot("74b-show-episodes")
         app.buttons["About"].tap()
@@ -203,7 +209,7 @@ final class PremiereTests: XCTestCase {
         let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Caminandes'")).firstMatch
         XCTAssertTrue(show.waitForExistence(timeout: 40))
         show.tap()
-        XCTAssertTrue(app.buttons["episode-1"].waitForExistence(timeout: 30))
+        waitForEpisodes()
         app.buttons["play-main"].tap()
         waitForPicture()
         app.buttons["Forward 10 seconds"].tap()

@@ -342,7 +342,14 @@ struct HomeView: View {
                 feed = loaded
                 problem = nil
             }
-        } catch is CancellationError { return } catch { problem = error.localizedDescription }
+            if !model.homeIsReady {
+                // The opening waits for the first covers, at their full size.
+                await withTaskGroup(of: Void.self) { group in
+                    for address in spotlights.prefix(3).compactMap(\.poster) { if let url = URL(string: address) { group.addTask { _ = await ImageLoader.shared.image(url, maxPixels: 1920) } } }
+                }
+                model.homeIsReady = true
+            }
+        } catch is CancellationError { return } catch { problem = error.localizedDescription; model.homeIsReady = true }
         if let recent = try? await model.metadata.upcomingEpisodes(force: force) { aired = recent.filter { $0.title.poster != nil } }
         await suggest()
     }

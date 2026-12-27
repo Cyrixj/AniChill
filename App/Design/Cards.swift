@@ -8,7 +8,7 @@ struct PosterCard: View {
     var width: CGFloat?
 
     var body: some View {
-        if Theme.isPremiere { FilmCard(title: title, row: "wall", width: width, caption: caption.map { "\(title.name), \($0)" }) } else { classic }
+        if Theme.isPremiere { FilmCard(title: title, row: "wall", width: width, note: caption) } else { classic }
     }
 
     private var classic: some View {

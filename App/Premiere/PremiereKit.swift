@@ -179,6 +179,8 @@ struct FilmCard: View {
     let row: String
     var width: CGFloat? = 118
     var caption: String?
+    /// A second line, such as the sources that have the show.
+    var note: String?
     var flag: String?
     @Environment(AppModel.self) private var model
 
@@ -196,7 +198,11 @@ struct FilmCard: View {
                     }
                     .clipShape(.rect(cornerRadius: 8, style: .continuous))
                     .modifier(CardOrigin(card: card))
-                Text(caption ?? title.name).font(.caption.weight(.medium)).foregroundStyle(Theme.muted).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(caption ?? title.name).font(.caption.weight(note == nil ? .medium : .semibold)).foregroundStyle(note == nil ? Theme.muted : Theme.text)
+                    if let note { Text(note).font(.caption2.weight(.medium)).foregroundStyle(Theme.muted) }
+                }
+                .lineLimit(1)
             }
             .frame(width: width)
         }
@@ -331,7 +337,7 @@ struct RankShelf: View {
             FilmRow(name: name, spacing: 2) {
                 ForEach(Array(titles.prefix(10).enumerated()), id: \.element.id) { index, title in
                     HStack(alignment: .bottom, spacing: 0) {
-                        SlicedNumber(number: index + 1, color: PosterColors.shared.own(title.poster) ?? .white).padding(.trailing, index == 9 ? -20 : -16).padding(.bottom, 16).zIndex(0)
+                        SlicedNumber(number: index + 1, color: PosterColors.shared.own(title.poster) ?? .white).padding(.trailing, index == 9 ? -20 : index == 0 ? -4 : -16).padding(.bottom, 16).zIndex(0)
                         FilmCard(title: title, row: name, width: 122).zIndex(1)
                     }
                     .settlesIntoRow()
@@ -402,13 +408,13 @@ struct GenreTile: View {
     let index: Int
     var body: some View {
         let hue = Double(index * 5 % 17) / 17
-        ZStack(alignment: .bottomLeading) {
-            LinearGradient(colors: [Color(hue: hue, saturation: 0.62, brightness: 0.62), Color(hue: hue + 0.05, saturation: 0.75, brightness: 0.24)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            Rectangle().fill(.white.opacity(0.10)).frame(width: 300, height: 26).rotationEffect(Blade.angle).offset(x: 40, y: -18)
-            Rectangle().fill(.white.opacity(0.16)).frame(width: 300, height: 6).rotationEffect(Blade.angle).offset(x: 40, y: 8)
-            Text(genre).font(.poster(27)).textCase(.uppercase).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6).padding(12)
-        }
-        .frame(height: 84).clipShape(.rect(cornerRadius: 10, style: .continuous)).accessibilityElement(children: .ignore).accessibilityLabel(genre)
+        LinearGradient(colors: [Color(hue: hue, saturation: 0.62, brightness: 0.62), Color(hue: hue + 0.05, saturation: 0.75, brightness: 0.24)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay {
+                Rectangle().fill(.white.opacity(0.10)).frame(width: 320, height: 26).rotationEffect(Blade.angle).offset(x: 34, y: -10)
+                Rectangle().fill(.white.opacity(0.16)).frame(width: 320, height: 6).rotationEffect(Blade.angle).offset(x: 34, y: 16)
+            }
+            .overlay(alignment: .bottomLeading) { Text(genre).font(.poster(27)).textCase(.uppercase).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6).padding(12) }
+            .frame(height: 84).clipShape(.rect(cornerRadius: 10, style: .continuous)).accessibilityElement(children: .ignore).accessibilityLabel(genre)
     }
 }
 

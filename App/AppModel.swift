@@ -40,6 +40,10 @@ final class AppModel {
     @ObservationIgnored private(set) var origin: (route: Route, card: String)?
     /// True while the opening plays; nothing may cover it.
     var isOpening = false
+    /// Home has its shows and the first covers.
+    var homeIsReady = false
+    /// Rises when the open tab is tapped again on its first page.
+    private(set) var topRequests = 0
     /// Rises whenever saved lists or progress change, so screens reload.
     private(set) var libraryVersion = 0
     private(set) var isReady = false
@@ -84,6 +88,11 @@ final class AppModel {
 
     func path(for tab: AppTab) -> Binding<NavigationPath> {
         Binding { self.paths[tab] ?? NavigationPath() } set: { self.paths[tab] = $0 }
+    }
+
+    /// Back to the first page of a tab, or to its top when it is already there.
+    func returnToStart(of tab: AppTab) {
+        if paths[tab]?.isEmpty ?? true { topRequests += 1 } else { paths[tab] = NavigationPath() }
     }
 
     func open(_ route: Route, in tab: AppTab? = nil, from card: String? = nil) {

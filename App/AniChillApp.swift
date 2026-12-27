@@ -153,7 +153,7 @@ private struct Opening<Content: View>: View {
                 .overlay { if isUp { Color.black.opacity(hasOpened ? 0 : 0.6).ignoresSafeArea().allowsHitTesting(false) } }
                 .background(Color.black.ignoresSafeArea())
             if isUp {
-                IntroView(playsSound: settings.playsIntroSound) {
+                IntroView(playsSound: settings.playsIntroSound, isReady: { model.homeIsReady }) {
                     withAnimation(.spring(duration: 0.95, bounce: 0.08)) { hasOpened = true }
                 } done: {
                     isShowing = false
@@ -184,7 +184,7 @@ private struct CinemaTabBar: View {
                 let isOn = model.tab == item.tab
                 Button {
                     // A second tap goes back to the start of the tab, as in any app.
-                    if isOn { model.paths[item.tab] = NavigationPath() } else { model.tab = item.tab }
+                    if isOn { model.returnToStart(of: item.tab) } else { model.tab = item.tab }
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: isOn ? item.open : item.symbol).font(.system(size: 19, weight: isOn ? .bold : .medium)).frame(height: 23)
