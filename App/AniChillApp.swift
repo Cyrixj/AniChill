@@ -100,29 +100,45 @@ struct RootView: View {
     }
 }
 
-/// Names only, with a red line over the open tab.
+/// A floating plate with a picture and a name for every tab. The open tab sits
+/// on solid red, which slides along when another one is chosen.
 private struct CinemaTabBar: View {
     @Environment(AppModel.self) private var model
-    private let tabs: [(tab: AppTab, name: String)] = [(.home, "Home"), (.discover, "Discover"), (.search, "Search"), (.library, "Library"), (.settings, "Settings")]
+    @Namespace private var marker
+    private let tabs: [(tab: AppTab, name: String, symbol: String, open: String)] = [
+        (.home, "Home", "house", "house.fill"), (.discover, "Discover", "safari", "safari.fill"), (.search, "Search", "magnifyingglass", "magnifyingglass"),
+        (.library, "Library", "books.vertical", "books.vertical.fill"), (.settings, "Settings", "gearshape", "gearshape.fill")
+    ]
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             ForEach(tabs, id: \.tab) { item in
                 let isOn = model.tab == item.tab
                 Button {
                     // A second tap goes back to the start of the tab, as in any app.
                     if isOn { model.paths[item.tab] = NavigationPath() } else { model.tab = item.tab }
                 } label: {
-                    Text(item.name).font(.footnote.weight(isOn ? .bold : .semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                        .foregroundStyle(isOn ? Theme.text : Theme.muted).frame(maxWidth: .infinity, minHeight: 48)
-                        .overlay(alignment: .top) { if isOn { Rectangle().fill(Theme.accent).frame(height: 2) } }
-                        .contentShape(Rectangle())
+                    VStack(spacing: 4) {
+                        Image(systemName: isOn ? item.open : item.symbol).font(.system(size: 19, weight: isOn ? .bold : .medium)).frame(height: 23)
+                        Text(item.name).font(.system(size: 11, weight: isOn ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(isOn ? Theme.onTint : Theme.muted).frame(maxWidth: .infinity).frame(height: 54)
+                    .background { if isOn { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.accent).matchedGeometryEffect(id: "open", in: marker) } }
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).accessibilityIdentifier("tab-\(item.name)").accessibilityAddTraits(isOn ? [.isSelected] : [])
+                .buttonStyle(PressStyle()).accessibilityLabel(item.name).accessibilityIdentifier("tab-\(item.name)").accessibilityAddTraits(isOn ? [.isSelected] : [])
             }
         }
-        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
-        .frame(maxWidth: 620).padding(.horizontal, 18).frame(maxWidth: .infinity).background(Color.black.ignoresSafeArea())
+        .padding(5)
+        .background { RoundedRectangle(cornerRadius: 19, style: .continuous).fill(Theme.raised) }
+        .overlay { RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false) }
+        .animation(.spring(duration: 0.32, bounce: 0.15), value: model.tab)
+        .sensoryFeedback(.selection, trigger: model.tab)
+        .frame(maxWidth: 560).padding(.horizontal, 14).padding(.top, 4).frame(maxWidth: .infinity)
+        .background(Color.black.ignoresSafeArea())
+        // The page fades out above the plate instead of being cut off.
+        .overlay(alignment: .top) { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 30).offset(y: -30).allowsHitTesting(false) }
+        .padding(.bottom, -12)
         .accessibilityElement(children: .contain).accessibilityLabel("Tab bar")
     }
 }

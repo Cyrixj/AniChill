@@ -70,6 +70,8 @@ Version 1.8.0, after the owner's feedback on 1.6 and 1.7. Double speed begins af
 
 Version 1.8.0 adds a second look, Cinema, next to the original one (Settings, Appearance). The owner chose it from four themes on the design canvas. `Look` holds the palettes, `Theme` reads the one in use, and `Pill`, `Theme.box` and `Font.display` change shape and lettering with it. Cinema has its own Home page and tab bar; the other pages are shared. The serif is Bodoni Moda (OFL). The original look stays the default.
 
+Version 1.9.1 replaces Cinema's text-only tab bar, which the owner found confusing, with a floating plate: an icon and a name for every tab, and solid red behind the open one.
+
 ## Holding an episode
 
 Version 1.8.0. Holding an episode in the list, in the map or in the player's Episodes panel offers Play and Download (or Delete download when it is saved).

@@ -294,6 +294,8 @@ final class JourneyTests: XCTestCase {
         sleep(1)
         shot("60b-settings-cinema")
         app.buttons["tab-Home"].tap()
+        XCTAssertTrue(app.buttons["tab-Home"].isSelected)
+        XCTAssertFalse(app.buttons["tab-Settings"].isSelected)
         XCTAssertTrue(app.buttons["View details"].firstMatch.waitForExistence(timeout: 20))
         sleep(4)
         shot("61-cinema-home")
