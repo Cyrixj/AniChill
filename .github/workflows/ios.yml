@@ -118,7 +118,7 @@ jobs:
           set -o pipefail
           xcrun simctl shutdown all; xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b
           xcodebuild test-without-building -project AniChill.xcodeproj -scheme AniChill -destination "id=$PAD" -derivedDataPath DerivedData \
-            -only-testing:AniChillUITests/JourneyTests/testAnimePageAndSettings -only-testing:AniChillUITests/PremiereTests/testPremiereAnimePage -resultBundlePath pad.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured|MEASURED"
+            -only-testing:AniChillUITests/JourneyTests/testAnimePageAndSettings -only-testing:AniChillUITests/PremiereTests/testPremiereAnimePage ${{ contains(github.event.head_commit.message, '[pad]') && '-test-iterations 6' || '' }} -resultBundlePath pad.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured|MEASURED"
       - name: Collect screenshots
         if: always()
         run: |

@@ -380,6 +380,11 @@ final class JourneyTests: XCTestCase {
         sleep(4)
         shot("10-first-screen")
         app.buttons["View details"].firstMatch.tap()
+        if !app.buttons["source-menu"].waitForExistence(timeout: 12) {
+            // Seen on the iPad simulator only: a tap that arrives nowhere. A second one tells whether the button works.
+            print("TREE lost tap, hittable \(app.buttons["View details"].firstMatch.isHittable), frame \(app.buttons["View details"].firstMatch.frame)")
+            app.buttons["View details"].firstMatch.tap()
+        }
         XCTAssertTrue(app.buttons["source-menu"].waitForExistence(timeout: 12), "show page opens")
         sleep(4)
         shot("11-anime-title")
