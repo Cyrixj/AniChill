@@ -113,6 +113,9 @@ final class JourneyTests: XCTestCase {
             shot("07d-\(name.lowercased())")
             sleep(6)
         }
+        // Back towards the start, so the short episode doesn't end during the steps below.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.5)).press(forDuration: 0.8, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)))
+        sleep(2)
         if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
         app.buttons["player-more"].tap()
         sleep(1)

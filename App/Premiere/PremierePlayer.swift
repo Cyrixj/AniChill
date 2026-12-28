@@ -53,7 +53,7 @@ extension PlayerScreen {
 
     private var premiereTransport: some View {
         HStack(spacing: isWide ? min(96, screen.width * 0.1) : 38) {
-            if !player.isLive { jump(forward: false) }
+            if !player.isLive { jump(forward: false).opacity(isOpening ? 0 : 1).disabled(isOpening) }
             ZStack {
                 if player.phase.isBusy { SliceLoader(size: 62) } else {
                     Button { player.togglePlay(); keepControls() } label: {
@@ -64,7 +64,7 @@ extension PlayerScreen {
                 }
             }
             .frame(width: 96, height: 96)
-            if !player.isLive { jump(forward: true) }
+            if !player.isLive { jump(forward: true).opacity(isOpening ? 0 : 1).disabled(isOpening) }
         }
         .shadow(color: .black.opacity(0.4), radius: 10).padding(.bottom, isWide ? 14 : 0)
     }

@@ -84,7 +84,13 @@ The owner asked for a complete redesign with the feel of a large streaming servi
 - The player (`PremierePlayer.swift`) has a title card while a stream opens, labelled buttons, openings and endings marked on the timeline, a pause page after five seconds and a card for the next episode. Touch controls are the shared ones. The side bars stay in the other two looks.
 - `ImageLoader.ready` hands out pictures already in memory at once, so nothing blinks when going back. `CADisableMinimumFrameDurationOnPhone` allows 120 Hz.
 
+- The opening holds on the finished mark, for at most 1.8 seconds more, until Home has its shows and first covers, so it opens onto a full page.
+
 CI records `PremiereTests/testMotion` on video (`screenshots/motion.mp4` on `ci-outputs`).
+
+## The doubled speed that stayed on
+
+Found in the motion recording of 2.0.0 and present since 1.8.0: after a double tap on the right side, SwiftUI's drag sometimes never reported the finger leaving, so the speed stayed doubled until the next touch, and that touch did nothing else. `LiftWatcher` now listens to the window's own touch events and ends the hold when the last finger leaves. `testMotion` checks it.
 
 ## Holding an episode
 

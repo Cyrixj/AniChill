@@ -28,8 +28,10 @@ final class PremiereTests: XCTestCase {
 
     /// Brings the player's controls up without pausing or seeking.
     private func showControls() {
-        if !app.buttons["player-close"].exists { at(0.2, 0.35).tap() }
-        XCTAssertTrue(app.buttons["player-close"].waitForExistence(timeout: 5), "player controls")
+        let close = app.buttons["player-close"]
+        // A tap takes a moment to count, since it could become a double tap.
+        if !close.waitForExistence(timeout: 1.5) { at(0.2, 0.35).tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "player controls")
     }
 
     private func waitForPicture() {
@@ -217,8 +219,12 @@ final class PremiereTests: XCTestCase {
         at(0.2, 0.35).tap()
         sleep(1)
         at(0.85, 0.5).doubleTap()
-        sleep(2)
+        sleep(1)
+        XCTAssertFalse(app.descendants(matching: .any)["boost-badge"].firstMatch.exists, "a double tap doesn't leave the speed doubled")
+        sleep(1)
         showControls()
+        XCTAssertGreaterThan(seconds(app.staticTexts["player-time"].label), 20, "two skips of ten seconds")
+        sleep(2)
         app.buttons["player-close"].tap()
         sleep(2)
     }

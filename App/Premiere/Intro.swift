@@ -153,6 +153,7 @@ struct IntroView: View {
     @State private var start: Date?
     @State private var isLeaving = false
     @State private var hasOpened = false
+    @State private var isSoundReady = false
     @Environment(\.accessibilityReduceMotion) private var still
     @MainActor private static var sound: AVAudioPlayer?
 
@@ -172,9 +173,11 @@ struct IntroView: View {
     private func run() async {
         let hit = UIImpactFeedbackGenerator(style: .rigid), soft = UIImpactFeedbackGenerator(style: .soft)
         hit.prepare()
-        prepareSound()
+        // The sound loads beside the interface. If it takes long, the picture starts without it.
+        Task { Self.sound = await Self.loadSound(playsSound); isSoundReady = true }
         // Lets the first frame of the app settle, so the motion starts smooth.
         try? await Task.sleep(nanoseconds: 120_000_000)
+        for _ in 0..<15 where !isSoundReady { try? await Task.sleep(nanoseconds: 20_000_000) }
         guard !hasOpened else { return }
         if still {
             try? await Task.sleep(nanoseconds: 700_000_000)
@@ -221,12 +224,19 @@ struct IntroView: View {
     }
 
     /// Quiet when the phone is on silent, and when something else is playing.
-    private func prepareSound() {
-        let session = AVAudioSession.sharedInstance()
-        guard playsSound, !session.isOtherAudioPlaying, let file = Bundle.main.url(forResource: "Intro", withExtension: "m4a") else { return }
-        try? session.setCategory(.ambient, options: .mixWithOthers)
-        Self.sound = try? AVAudioPlayer(contentsOf: file)
-        Self.sound?.volume = 0.8
-        Self.sound?.prepareToPlay()
+    private static func loadSound(_ isWanted: Bool) async -> AVAudioPlayer? {
+        guard isWanted else { return nil }
+        return await Task.detached(priority: .userInitiated) { () -> Loaded? in
+            let session = AVAudioSession.sharedInstance()
+            guard !session.isOtherAudioPlaying, let file = Bundle.main.url(forResource: "Intro", withExtension: "m4a") else { return nil }
+            try? session.setCategory(.ambient, options: .mixWithOthers)
+            guard let player = try? AVAudioPlayer(contentsOf: file) else { return nil }
+            player.volume = 0.8
+            player.prepareToPlay()
+            return Loaded(player: player)
+        }.value?.player
     }
+
+    /// Handed over once, before anything plays.
+    private struct Loaded: @unchecked Sendable { let player: AVAudioPlayer }
 }

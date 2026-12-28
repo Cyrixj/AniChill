@@ -29,6 +29,7 @@ struct PlayerScreen: View {
     enum Touch: Equatable { case waiting, ignored, level(SystemLevels.Kind), speeding, seeking, comparing }
     @GestureState var finger: DragGesture.Value?
     @State var touch: Touch?
+    @State var lift = LiftWatcher(target: nil, action: nil)
     @State var holdTimer: Task<Void, Never>?
     @State var lastHold = Date.distantPast
     @State var touchStart = Date.distantPast
@@ -147,7 +148,11 @@ struct PlayerScreen: View {
         .ignoresSafeArea()
         .gesture(MagnifyGesture().onEnded { value in withAnimation { player.fillsScreen = value.magnification > 1 } })
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($finger) { value, state, _ in state = value })
-        .onChange(of: finger) { _, value in if let value { fingerMoved(value) } else { fingerLifted() } }
+        .background { LiftWatch(watcher: lift) { if touch != nil { fingerLifted() } } }
+        .onChange(of: finger) { _, value in
+            // A last movement can arrive after the finger has already left.
+            if let value { if lift.isTouched { fingerMoved(value) } } else { fingerLifted() }
+        }
         .sensoryFeedback(.impact(weight: .medium), trigger: touch) { _, new in new == .seeking }
         .sensoryFeedback(.impact(weight: .medium), trigger: showsBoost) { _, new in new }
     }
@@ -253,8 +258,10 @@ struct PlayerScreen: View {
         touch = nil
         levelStart = nil
         // Shorter than this was a slow tap, which still counts as one.
-        if was == .seeking || (was == .speeding && Date().timeIntervalSince(touchStart) > 0.25) { lastHold = Date() }
+        let wasTap = was == .speeding && Date().timeIntervalSince(touchStart) <= 0.25
+        if was == .seeking || (was == .speeding && !wasTap) { lastHold = Date() }
         if was == .speeding { player.setBoost(false) }
+        if wasTap { showsBoost = false }
         if was == .seeking, let hold, abs(hold.to - hold.from) >= 1 { player.seek(to: hold.to) }
         clearReadouts()
     }

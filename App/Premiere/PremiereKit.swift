@@ -69,7 +69,8 @@ struct VerticalName: View {
 
     /// Only real Japanese names that fit; anything with Latin letters is left out.
     static func fitting(_ name: String?) -> String? {
-        guard let name, (2...13).contains(name.count) else { return nil }
+        // A closing full stop would hang alone at the bottom.
+        guard let name = name?.trimmingCharacters(in: CharacterSet(charactersIn: "。 ")), (2...13).contains(name.count) else { return nil }
         let isJapanese = name.unicodeScalars.allSatisfy { (0x3000...0x30FF).contains($0.value) || (0x4E00...0x9FFF).contains($0.value) || $0.value == 0xFF01 || $0.value == 0xFF1F }
         return isJapanese ? name : nil
     }
