@@ -51,6 +51,7 @@ extension TitleView {
                     return content.scaleEffect(1 + max(0, y) / max(1, proxy.size.height), anchor: .bottom).offset(y: y < 0 ? -y * 0.38 : 0)
                 }
                 .overlay(alignment: .topTrailing) { if let native = VerticalName.fitting(title.native) { VerticalName(text: native, size: 19).padding(.top, top + 10).padding(.trailing, 19) } }
+                .allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 12) {
                 PosterTitle(name: title.name, scale: isWide ? 1.25 : 1)
                 HStack(spacing: 10) {

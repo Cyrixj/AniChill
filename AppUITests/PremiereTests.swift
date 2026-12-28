@@ -197,6 +197,21 @@ final class PremiereTests: XCTestCase {
         app.swipeUp()
         sleep(2)
         shot("80b-similar")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // A wide page shows the banner instead of the poster.
+            app.swipeDown()
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(3)
+            app.buttons["About"].tap()
+            sleep(2)
+            shot("80c-wide")
+            XCTAssertTrue(app.buttons["About"].isSelected, "the section opens on a wide page")
+            app.buttons["Episodes"].tap()
+            sleep(1)
+            XCTAssertTrue(app.buttons["Episodes"].isSelected, "and back")
+            XCUIDevice.shared.orientation = .portrait
+            sleep(3)
+        }
         app.navigationBars.buttons.firstMatch.tap()
         sleep(1)
         app.buttons["tab-Settings"].tap()

@@ -86,6 +86,9 @@ The owner asked for a complete redesign with the feel of a large streaming servi
 
 - The opening holds on the finished mark, for at most 1.8 seconds more, until Home has its shows and first covers, so it opens onto a full page.
 
+- iPad: the show page uses the cover on a tall page and the banner on a wide one, and everything starts at the same left edge. In one run a tap on "More like this" did nothing on the iPad simulator while the banner was the header; it has not happened again. The header no longer takes touches and `testPremiereAnimePage` checks the sections in both orientations. Pushing a commit with `[pad]` in its message runs only the iPad part.
+- Checked on the iPhone and iPad simulators only. Not seen on a real phone: 120 Hz, the leaning cover, the opening's sound and taps, and how smooth the page growing out of a card is.
+
 CI records `PremiereTests/testMotion` on video (`screenshots/motion.mp4` on `ci-outputs`).
 
 ## The doubled speed that stayed on
