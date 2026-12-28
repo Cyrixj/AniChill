@@ -148,10 +148,18 @@ struct PlayerScreen: View {
         .ignoresSafeArea()
         .gesture(MagnifyGesture().onEnded { value in withAnimation { player.fillsScreen = value.magnification > 1 } })
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($finger) { value, state, _ in state = value })
-        .background { LiftWatch(watcher: lift) { if touch != nil { fingerLifted() } } }
+        .background {
+            LiftWatch(watcher: lift) {
+                // The drag gets its last movement and its own end first; this only catches a missing one.
+                Task {
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    if touch != nil, !lift.isTouched { fingerLifted() }
+                }
+            }
+        }
         .onChange(of: finger) { _, value in
-            // A last movement can arrive after the finger has already left.
-            if let value { if lift.isTouched { fingerMoved(value) } } else { fingerLifted() }
+            // A late movement still belongs to its touch, but can't start a new one.
+            if let value { if touch != nil || lift.isTouched { fingerMoved(value) } } else { fingerLifted() }
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: touch) { _, new in new == .seeking }
         .sensoryFeedback(.impact(weight: .medium), trigger: showsBoost) { _, new in new }

@@ -21,7 +21,7 @@ extension PlayerScreen {
                 Color.black.opacity(scrub == nil ? 0.38 : 0.2)
                 LinearGradient(stops: [.init(color: .black.opacity(0.7), location: 0), .init(color: .clear, location: 0.34), .init(color: .clear, location: 0.56), .init(color: .black.opacity(0.82), location: 1)], startPoint: .top, endPoint: .bottom)
             }
-            .ignoresSafeArea().allowsHitTesting(false).transition(.opacity)
+            .ignoresSafeArea().allowsHitTesting(false).opacity(isOpening ? 0 : 1).transition(.opacity)
             premiereTop.frame(maxHeight: .infinity, alignment: .top).padding(.top, isWide ? 12 : 4).padding(.horizontal, isWide ? 4 : 10)
                 .opacity(scrub == nil ? 1 : 0).transition(.offset(y: -18).combined(with: .opacity))
             if !isOpening { premiereBottom.frame(maxHeight: .infinity, alignment: .bottom).padding(.horizontal, isWide ? 12 : 18).padding(.bottom, isWide ? 0 : 14)

@@ -36,6 +36,13 @@ final class JourneyTests: XCTestCase {
         if bar.exists, !bar.isSelected { bar.tap() }
     }
 
+    /// Brings the player's controls up. A tap takes a moment to count, since it could become a double tap.
+    private func showControls() {
+        let close = app.buttons["player-close"]
+        if !close.waitForExistence(timeout: 1.5) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "player controls")
+    }
+
     private func seconds(_ text: String) -> Int { text.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 } }
 
     private func expectPlayback(_ name: String, live: Bool = false) {
@@ -92,18 +99,18 @@ final class JourneyTests: XCTestCase {
         shot("07b-hold-and-slide")
         XCTAssertTrue(app.descendants(matching: .any)["hold-readout"].firstMatch.exists, "time readout while holding")
         sleep(6)
-        if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        showControls()
         XCTAssertGreaterThan(seconds(app.staticTexts["player-time"].label), 25, "sliding moves forward")
         let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6))
         right.press(forDuration: 0.4)
         XCTAssertTrue(app.descendants(matching: .any)["boost-badge"].firstMatch.exists, "double speed while holding the right side")
         shot("07c-double-speed")
         sleep(6)
-        if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        showControls()
         let clock = seconds(app.staticTexts["player-time"].label)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).press(forDuration: 0.5, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
         XCTAssertFalse(app.descendants(matching: .any)["hold-readout"].firstMatch.exists, "sliding does nothing while the speed is doubled")
-        if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        showControls()
         XCTAssertLessThan(seconds(app.staticTexts["player-time"].label), clock + 18, "sliding at double speed doesn't skip")
         sleep(6)
         for (x, name) in [(0.7, "Volume"), (0.3, "Brightness")] {
@@ -114,9 +121,13 @@ final class JourneyTests: XCTestCase {
             sleep(6)
         }
         // Back towards the start, so the short episode doesn't end during the steps below.
+        showControls()
+        let late = seconds(app.staticTexts["player-time"].label)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.5)).press(forDuration: 0.8, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)))
         sleep(2)
-        if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        showControls()
+        let early = seconds(app.staticTexts["player-time"].label)
+        XCTAssertLessThan(early, late - 12, "sliding back goes back, from \(late) to \(early)")
         app.buttons["player-more"].tap()
         sleep(1)
         shot("08a-player-more")
@@ -332,7 +343,7 @@ final class JourneyTests: XCTestCase {
         shot("63c-strong-compare")
         app.buttons["compare-done"].tap()
         sleep(1)
-        if !app.buttons["player-close"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap() }
+        showControls()
         app.buttons["player-close"].tap()
         XCTAssertTrue(app.buttons["cell-1"].waitForExistence(timeout: 15))
         app.swipeUp()
