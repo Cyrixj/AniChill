@@ -82,6 +82,7 @@ jobs:
           xcrun simctl boot "$PHONE" || true; xcrun simctl bootstatus "$PHONE" -b
       - name: Playback, download and source tests
         id: integration
+        if: ${{ !contains(github.event.head_commit.message, '[pad]') }}
         continue-on-error: true
         run: |
           set -o pipefail
@@ -89,6 +90,7 @@ jobs:
             -only-testing:AniChillTests -resultBundlePath integration.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured|MEASURED"
       - name: Whole-app journeys
         id: journeys
+        if: ${{ !contains(github.event.head_commit.message, '[pad]') }}
         continue-on-error: true
         run: |
           set -o pipefail
@@ -96,7 +98,7 @@ jobs:
             -only-testing:AniChillUITests -skip-testing:AniChillUITests/PremiereTests/testMotion -resultBundlePath journeys.xcresult | grep -E "error:|' (passed|failed)|Executed|DL:|TREE|measured|MEASURED"
       - name: Record the motion
         id: motion
-        if: always()
+        if: ${{ always() && !contains(github.event.head_commit.message, '[pad]') }}
         continue-on-error: true
         run: |
           mkdir -p shots

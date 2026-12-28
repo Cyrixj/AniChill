@@ -174,8 +174,26 @@ final class PremiereTests: XCTestCase {
         XCTAssertTrue(app.buttons["More like this"].waitForExistence(timeout: 20))
         sleep(5)
         shot("80-anime")
-        app.buttons["More like this"].tap()
-        sleep(5)
+        let similar = app.buttons["More like this"]
+        similar.tap()
+        sleep(2)
+        if !similar.isSelected {
+            let point = CGPoint(x: similar.frame.midX, y: similar.frame.midY)
+            print("TREE not selected, frame \(similar.frame), hittable \(similar.isHittable), window \(app.windows.firstMatch.frame)")
+            func walk(_ node: XCUIElementSnapshot, _ depth: Int) {
+                if node.frame.contains(point) { print("TREE \(depth) type \(node.elementType.rawValue) \(node.identifier) '\(node.label)' \(node.frame)") }
+                node.children.forEach { walk($0, depth + 1) }
+            }
+            if let root = try? app.snapshot() { walk(root, 0) }
+            similar.tap()
+            sleep(2)
+            print("TREE after a second tap: \(similar.isSelected)")
+            app.buttons["About"].tap()
+            sleep(2)
+            print("TREE About: \(app.buttons["About"].isSelected)")
+        }
+        XCTAssertTrue(similar.isSelected, "the section opens")
+        sleep(3)
         app.swipeUp()
         sleep(2)
         shot("80b-similar")

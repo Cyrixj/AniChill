@@ -440,7 +440,7 @@ struct EpisodeSection: View {
                 content
             }
         }
-        .frame(maxWidth: 900).frame(maxWidth: .infinity)
+        .frame(maxWidth: 900).frame(maxWidth: .infinity, alignment: Theme.isPremiere ? .leading : .center)
         // Long shows open at the part the viewer has reached.
         .onChange(of: next?.ref, initial: true) { _, _ in if !hasBrowsed { showCurrentRange() } }
     }
