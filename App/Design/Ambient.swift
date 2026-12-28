@@ -27,25 +27,37 @@ struct Ambient: View {
     /// How dark the wash is, and where on the page it has gone.
     var dim = 0.58
     var reach = 0.92
-    @State private var shown: (address: String, image: UIImage)?
+    /// The last one is the picture of now. Those under it stay until it has faded in, so the page never dips to black.
+    @State private var layers: [Layer] = []
     @Environment(\.ground) private var ground
     @Environment(\.accessibilityReduceMotion) private var still
+
+    private struct Layer: Identifiable {
+        let id = UUID()
+        let address: String
+        let image: UIImage
+    }
 
     var body: some View {
         ZStack {
             ground
-            if let shown, !Theme.isCinema {
-                Color.clear
-                    .overlay { Image(uiImage: shown.image).resizable().interpolation(.high).scaledToFill() }
-                    .clipped().id(shown.address).transition(.opacity)
+            if !layers.isEmpty, !Theme.isCinema {
+                ForEach(layers) { layer in
+                    Color.clear
+                        .overlay { Image(uiImage: layer.image).resizable().interpolation(.high).scaledToFill() }
+                        .clipped().transition(.asymmetric(insertion: .opacity, removal: .identity))
+                }
                 LinearGradient(stops: [.init(color: .black.opacity(dim), location: 0), .init(color: .black.opacity(dim + 0.02), location: reach * 0.43), .init(color: ground, location: reach)],
                                startPoint: .top, endPoint: .bottom)
             }
         }
         .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
         .task(id: poster) {
-            guard let poster, let url = URL(string: poster), let image = await ImageLoader.shared.ambient(url), !Task.isCancelled else { return }
-            withAnimation(still ? nil : .easeInOut(duration: 0.55)) { shown = (poster, image) }
+            guard let poster, layers.last?.address != poster, let url = URL(string: poster), let image = await ImageLoader.shared.ambient(url), !Task.isCancelled else { return }
+            withAnimation(still ? nil : .easeInOut(duration: 0.55)) { layers.append(Layer(address: poster, image: image)) }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled, layers.count > 1 else { return }
+            layers.removeFirst(layers.count - 1)
         }
     }
 }

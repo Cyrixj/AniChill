@@ -164,6 +164,8 @@ final class PremiereTests: XCTestCase {
         app.launchArguments = ["-uitest", "-opencinema"]
         app.launch()
         XCTAssertTrue(app.buttons["Add to watchlist"].firstMatch.waitForExistence(timeout: 40))
+        sleep(4)
+        shot("80a-home")
         open("frieren")
         let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Frieren'")).firstMatch
         XCTAssertTrue(show.waitForExistence(timeout: 40))
